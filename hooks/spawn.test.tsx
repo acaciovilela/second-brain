@@ -12,11 +12,11 @@ const PLAN = JSON.stringify({
 type On = Parameters<TestBody>[1]
 type Seen = { model?: string; prompt: string }
 
-const session = (on: On) => {
+const session = (on: On, plan = PLAN) => {
   const spawned: Seen[] = []
   const calls = { list: 0 }
   on('session.cwd', () => ({ value: '/p' }))
-  on('fs.read', () => ({ value: PLAN }))
+  on('fs.read', () => ({ value: plan }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('store.set', () => ({ value: undefined }))
@@ -39,7 +39,7 @@ const session = (on: On) => {
 
 const spawn = (role: string, description: string, extra = {}) =>
   ({ subagentType: `second-brain:${role}`, description, prompt: 'faça', ...extra }) as never
-const command = (args: string) => ({ command: 'core-brain', args }) as never
+const command = (args: string) => ({ command: 'core-brain', args, origin: { kind: 'composer' } }) as never
 const finish = (agentId: string, answer: string, reason = 'answer') => ({ agentId, reason, answer, durationMs: 1000 }) as never
 
 test('off, a company agent passes untouched', async ($, on) => {
@@ -103,4 +103,40 @@ test('an agent outside the plan is looked up only once', async ($, on) => {
   const before = calls.list
   for (let i = 0; i < 3; i++) await $.tool.call({ tool: 'Read', file_path: '/a', agentId: 'fora' } as never)
   expect(calls.list - before).toBe(1)
+})
+
+const TWO = JSON.stringify({
+  phases: [{ n: 1, name: 'Base' }, { n: 2, name: 'Portal' }],
+  tasks: [
+    { n: 1, name: 'Guia', role: 'documentador', phase: 1, hint: 'doc' },
+    { n: 2, name: 'Tela', role: 'desenvolvedor', phase: 2, hint: 'ui' },
+  ],
+})
+
+test('work left in an earlier phase does not lock a later one', async ($, on) => {
+  const { spawned } = session(on, TWO)
+  await $.command.run(command('init'))
+  expect((await $.agent.spawn(spawn('desenvolvedor', 'T2 ui'))).deny).toContain('fase 2')
+  await $.command.run(command('segue'))
+  await $.agent.spawn(spawn('desenvolvedor', 'T2 ui'))
+  expect(spawned.length).toBe(1)
+})
+
+test('once an unfinished phase is fully released, "segue" moves on to the next', async ($, on) => {
+  session(on, TWO)
+  await $.command.run(command('init'))
+  for (let i = 0; i < 3; i++) await $.command.run(command('segue'))
+  expect((await $.command.run(command('segue'))).text).toContain('Fase 2')
+})
+
+test('an agent the person interrupts does not climb a model', async ($, on) => {
+  const { spawned } = session(on)
+  await $.command.run(command('init'))
+  await $.command.run(command('segue'))
+  for (const id of ['a1', 'a2']) {
+    await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
+    await $.turn.complete(finish(id, '', 'aborted'))
+  }
+  await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
+  expect(spawned.map(s => s.model)).toEqual(['sonnet', 'sonnet', 'sonnet'])
 })

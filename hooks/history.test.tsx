@@ -21,7 +21,7 @@ test('runs, memory and releases are stored per project', async ($, on) => {
   on('turn.complete', (_, e) => ({ text: e.answer }))
 
   await $.command.run({ command: 'core-brain', args: 'init' } as never)
-  await $.command.run({ command: 'core-brain', args: 'segue' } as never)
+  await $.command.run({ command: 'core-brain', args: 'segue', origin: { kind: 'composer' } } as never)
   await $.agent.spawn({ subagentType: 'second-brain:desenvolvedor', description: 'T1 api', prompt: 'x' } as never)
   await $.turn.complete({ agentId: 'a1', reason: 'answer', answer: 'feito', durationMs: 1000 } as never)
 

@@ -47,6 +47,8 @@ export type Run = {
   seconds: number
   startedAt: number
   endedAt?: number
+  /** The person stopped it: not a failure of the work. */
+  aborted?: boolean
   skills: string[]
 }
 

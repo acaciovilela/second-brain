@@ -32,6 +32,8 @@ let staff: { dispose?: () => unknown }[] = []
 const strangers = new Set<string>()
 /** Who may release a pause: the person, never an agent, a notification or a plugin. */
 const PERSON = ['composer', 'sdk', 'bridge']
+/** The phase of the last refused delegation: what the next "segue" is about. */
+let blocked: string | undefined
 
 const DOCK = { id: PANE, title: 'Segundo cérebro', columns: 120 } as const
 const EMPTY = `Sem tarefas neste projeto. Use /core-brain <pedido> ou peça "registre o plano no segundo cérebro" (grava ${PLAN_FILE}).`
@@ -125,16 +127,22 @@ const dismiss = async ($: EngineInterface) => {
   staff = []
 }
 
-/** The phase a release applies to: the first with work left, else the last. */
+/** The phase a release applies to: the one a delegation was refused in, else the first still open, else the current one. */
 const phaseNow = async ($: EngineInterface) => {
   const now = await load($)
+  const list = await read($, agents)
+  const released = await read($, release)
+  const open = now.phases.filter(
+    phase => (released[phaseKey(phase)] ?? 0) < 3 && now.tasks.some(t => t.phase === phase.n && statusOf(t, list, now.tasks) !== 'done'),
+  )
 
-  return currentPhase(now, await read($, agents)) ?? now.phases.at(-1)
+  return open.find(phase => phaseKey(phase) === blocked) ?? open[0] ?? currentPhase(now, list) ?? now.phases.at(-1)
 }
 
 const releaseNext = async ($: EngineInterface) => {
   const phase = await phaseNow($)
   if (!phase) return 'Não há plano para liberar.'
+  if (((await read($, release))[phaseKey(phase)] ?? 0) >= 3) return `Fase ${phase.n} (${phase.name}) já está toda liberada; nada a liberar.`
   await update($, release, now => advance(now, phase))
   await record($, 'info', `Fase ${phase.n}: pausa liberada`)
 
@@ -172,7 +180,11 @@ const delegate = async ($: EngineInterface, role: Role, description: string, res
     // "segue" releases a phase of the plan: with no plan it would only go in circles.
     return { deny: `Não há plano em ${PLAN_FILE}. Peça ao planejador para gravá-lo; se a gravação foi barrada, avise o usuário. Um "segue" agora não resolve.` }
   }
-  if (!gate.ok) return { deny: gate.why }
+  if (!gate.ok) {
+    blocked = phaseKey(phase)
+
+    return { deny: gate.why }
+  }
 
   const choice = modelFor({
     role,
@@ -236,6 +248,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'core-brain' }, async ($, e) => {
     const command = parseCommand(e.args)
+    if (command.kind === 'release' && !PERSON.includes(e.origin?.kind ?? '')) return { text: 'Só o usuário libera a pausa.' }
     if (command.kind === 'usage') return { text: await report($) }
     if (command.kind === 'release') {
       return { text: (await read($, mode)).active === 'off' ? 'A empresa está desligada.' : await releaseNext($) }
@@ -324,14 +337,16 @@ export const register: Register = on => {
     const mine = id === undefined ? undefined : (await read($, agents)).find(a => a.id === id)
     if (mine) {
       const status = e.reason === 'answer' ? ('done' as const) : ('failed' as const)
+      // The person stopping an agent is not the work failing.
+      const stopped = e.reason === 'aborted'
       const spent = (e.usage?.input_tokens ?? 0) + (e.usage?.output_tokens ?? 0)
       // Only company runs owe a verdict.
       const verdict = status === 'done' && mine.reason && isVerifier(mine.role) ? { verdict: parseVerdict(e.answer) } : {}
-      const refused = status === 'failed' && isRefused({ ...mine, status, endedAt: Date.now() })
+      const refused = status === 'failed' && !stopped && isRefused({ ...mine, status, endedAt: Date.now() })
       const note = refused ? 'a conta recusou fable; a próxima tentativa usa opus' : e.reason
       if (refused) await $.ui.toast(`Segundo cérebro: ${note}.`)
       await update($, agents, list =>
-        list.map(a => (a.id === id ? { ...a, ...verdict, status, activity: note, endedAt: Date.now(), tokens: a.tokens + spent, seconds: a.seconds + Math.round(e.durationMs / 1000) } : a)),
+        list.map(a => (a.id === id ? { ...a, ...verdict, status, aborted: stopped, activity: note, endedAt: Date.now(), tokens: a.tokens + spent, seconds: a.seconds + Math.round(e.durationMs / 1000) } : a)),
       )
       if (status === 'done' && !isVerifier(mine.role)) {
         const task = (await read($, plan)).tasks.find(t => keyOf(t) === mine.key)

@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 const PLAN = JSON.stringify({ phases: [{ n: 1, name: 'Login' }], tasks: [{ n: 1, name: 'API', role: 'desenvolvedor' }] })
 
-const run = (args: string) => ({ command: 'core-brain', args }) as never
+const run = (args: string, kind = 'composer') => ({ command: 'core-brain', args, origin: { kind } }) as never
 
 test('off, the company neither hires nor touches the prompt; init does both and off undoes the prompt', async ($, on) => {
   const hired: string[] = []
@@ -46,7 +46,21 @@ for (const [kind, released] of [['composer', true], ['sdk', true], ['bridge', tr
   })
 }
 
-test('/core-brain segue releases', async ($, on) => {
+for (const [kind, released] of [['composer', true], ['sdk', true], ['bridge', true], ['plugin', false], ['scheduled-trigger', false], ['unclassified', false]] as const) {
+  test(`/core-brain segue from ${kind} ${released ? 'releases' : 'does not release'}`, async ($, on) => {
+    on('session.cwd', () => ({ value: '/p' }))
+    on('fs.read', () => ({ value: PLAN }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+    on('agent.list', () => ({ value: [] }))
+    on('agent.register', (_, e) => ({ value: { agent: `second-brain:${e.name}` } }))
+
+    await $.command.run(run('init'))
+    await $.command.run(run('segue', kind))
+    expect((await $.command.run(run(''))).text?.includes('liberação 1')).toBe(released)
+  })
+}
+
+test('a fully released phase says there is nothing left to release', async ($, on) => {
   on('session.cwd', () => ({ value: '/p' }))
   on('fs.read', () => ({ value: PLAN }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -54,5 +68,6 @@ test('/core-brain segue releases', async ($, on) => {
   on('agent.register', (_, e) => ({ value: { agent: `second-brain:${e.name}` } }))
 
   await $.command.run(run('init'))
-  expect((await $.command.run(run('segue'))).text).toContain('Fase 1')
+  for (let i = 0; i < 3; i++) await $.command.run(run('segue'))
+  expect((await $.command.run(run('segue'))).text).toContain('nada a liberar')
 })
