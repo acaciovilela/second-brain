@@ -1,0 +1,28 @@
+/**
+ * `hint` tells this plan's agents apart from older ones with the same number.
+ * `commit` marks delivered work: the agent list is lost with the session, git is not.
+ */
+export type Task = { n: number; name: string; area: string; deps: number[]; makes: string; hint: string; commit?: string }
+
+export type Agent = {
+  id: string
+  task: number
+  kind: 'T' | 'R' | 'F'
+  model: string
+  status: 'running' | 'done' | 'failed'
+  activity: string
+  calls: number
+  tokens: number
+  seconds: number
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'second-brain': {
+      agents: Shaped<Agent[]>
+      notes: Shaped<Record<string, string>>
+      picked: string
+      plan: Shaped<Task[]>
+    }
+  }
+}

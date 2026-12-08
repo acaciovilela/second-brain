@@ -1,0 +1,66 @@
+import { expect, test } from 'claude-code/testing'
+
+import { graph } from './graph'
+import { parse, readPlan, statusOf } from './plan'
+
+const PLAN = JSON.stringify({
+  tasks: [
+    { n: 1, name: 'Consultas', area: 'backend', hint: 'fiscal tools', commit: 'abc1234' },
+    { n: 2, name: 'Tela <fiscal>', area: 'frontend', deps: [1, 9] },
+  ],
+})
+const PANE = {
+  plugin: 'second-brain',
+  component: 'Pane',
+  requestId: 'second-brain',
+  props: { title: 'x', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+} as const
+
+test('the plan file keeps only what can be drawn', async () => {
+  expect(readPlan('not json')).toEqual([])
+  expect(readPlan('{"tasks":[{"name":"sem n"},null]}')).toEqual([])
+  expect(readPlan(PLAN)[1]?.deps).toEqual([1])
+  expect(parse('T2 tela', readPlan(PLAN))?.task.n).toBe(2)
+  expect(parse('T7 nada', readPlan(PLAN))).toBe(undefined)
+  expect(graph(readPlan(PLAN), []).includes('<fiscal>')).toBe(false)
+})
+
+test('a committed task stays delivered without any agent; a running agent wins', async () => {
+  const [first, second] = readPlan(PLAN)
+  expect(statusOf(first!, [])).toBe('done')
+  expect(statusOf(second!, [])).toBe('pending')
+  const busy = { id: 'a', task: 1, kind: 'F', model: 'x', status: 'running', activity: '', calls: 0, tokens: 0, seconds: 0 } as const
+  expect(statusOf(first!, [busy])).toBe('running')
+})
+
+for (const hasPlan of [true, false]) {
+  test(`session start ${hasPlan ? 'opens the pane for a plan' : 'stays quiet without one'}`, async ($, on) => {
+    let opened = 0
+    on('command.register', () => ({ value: { command: 'brain' } }))
+    on('session.cwd', () => ({ value: '/p' }))
+    on('store.get', () => ({ value: undefined }))
+    on('agent.list', () => ({ value: [] }))
+    on('fs.read', () => {
+      if (!hasPlan) throw new Error('ENOENT')
+
+      return { value: PLAN }
+    })
+    on('ui.open', () => {
+      opened += 1
+
+      return { value: { isPlaced: true } }
+    })
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+    await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true })
+    expect(opened).toBe(hasPlan ? 1 : 0)
+
+    for (const surface of ['desktop', 'terminal'] as const) {
+      const ui = await $.ui.mount({ ...PANE, surface })
+      if (!hasPlan) expect((await ui.find({ type: 'Text' }))?.text).toContain('Sem tarefas')
+      else if (surface === 'desktop') expect(await ui.find({ type: 'Svg' })).toBeDefined()
+      else expect((await ui.find({ type: 'Text', text: /Tarefas \(/ }))?.text).toBe('Tarefas (1/2)')
+      await ui.unmount()
+    }
+  })
+}
