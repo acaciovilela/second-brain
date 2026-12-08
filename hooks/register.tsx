@@ -1,11 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Role, Run } from '../types'
+import type { Mode, Role, Run } from '../types'
+import { USAGE, parseCommand } from './command'
 import { ROLES } from './company'
+import { advance, isRelease, phaseKey } from './gates'
 import { W, graph, heightOf } from './graph'
 import { PANEL_W, noteKey, panel } from './panel'
-import { EMPTY_PLAN, PLAN_FILE, isVerifier, keyOf, parse, readPlan, statusOf } from './plan'
+import { EMPTY_PLAN, PLAN_FILE, currentPhase, isVerifier, keyOf, parse, readPlan, statusOf } from './plan'
+import { agentSpec, coordination } from './roles'
 
 const PANE = 'second-brain'
 const FULL = { id: PANE, title: 'Segundo cérebro', placement: 'full', closeOnEscape: true } as const
@@ -14,6 +17,14 @@ const notes = atom({ plugin: 'second-brain', key: 'notes' } as const, {} as Reco
 const picked = atom({ plugin: 'second-brain', key: 'picked' } as const, '1')
 
 const plan = atom({ plugin: 'second-brain', key: 'plan' } as const, EMPTY_PLAN, { shape: 'plan-2' })
+
+const OFF: Mode = { active: 'off', max: false, direct: false }
+const mode = atom({ plugin: 'second-brain', key: 'mode' } as const, OFF)
+const release = atom({ plugin: 'second-brain', key: 'release' } as const, {})
+/** Handles of the agent types registered now. A reload drops both, so `session.start` hires again. */
+let staff: { dispose?: () => unknown }[] = []
+/** Who may release a pause: the person, never an agent, a notification or a plugin. */
+const PERSON = ['composer', 'sdk', 'bridge']
 
 const DOCK = { id: PANE, title: 'Segundo cérebro', columns: 120 } as const
 const EMPTY = `Sem tarefas neste projeto. Peça ao Claude: "registre o plano no segundo cérebro" (grava ${PLAN_FILE}).`
@@ -34,6 +45,51 @@ const load = async ($: EngineInterface) => {
   if (!before.tasks.length && next.tasks.length) void $.ui.open(DOCK)
 
   return next
+}
+
+const hire = async ($: EngineInterface) => {
+  if (staff.length) return
+  for (const role of Object.keys(ROLES) as Role[]) staff.push(await $.agent.register(agentSpec(role)))
+}
+
+const dismiss = async ($: EngineInterface) => {
+  await update($, mode, () => OFF)
+  for (const one of staff) await one.dispose?.()
+  staff = []
+}
+
+/** The phase a release applies to: the first with work left, else the last. */
+const phaseNow = async ($: EngineInterface) => {
+  const now = await load($)
+
+  return currentPhase(now, await read($, agents)) ?? now.phases.at(-1)
+}
+
+const releaseNext = async ($: EngineInterface) => {
+  const phase = await phaseNow($)
+  if (!phase) return 'Não há plano para liberar.'
+  await update($, release, now => advance(now, phase))
+
+  return `Fase ${phase.n} (${phase.name}): próxima pausa liberada.`
+}
+
+const report = async ($: EngineInterface) => {
+  const { active, max, direct } = await read($, mode)
+  const state = active === 'off' ? 'desligada' : `ligada (${active === 'once' ? 'só este pedido' : 'sessão'}${max ? ', --max' : ''}${direct ? ', --direto' : ''})`
+  const phase = await phaseNow($)
+  const at = phase ? ` · fase ${phase.n} (${phase.name}), liberação ${(await read($, release))[phaseKey(phase)] ?? 0}` : ''
+
+  return `Empresa ${state}${at}\n${USAGE}`
+}
+
+/** A command hook cannot submit: it holds the turn the prompt would wait for. Send once it has returned. */
+const send = async ($: EngineInterface, text: string) => {
+  try {
+    await $.clock.sleep(50)
+    await $.prompt.submit({ text, asUser: true })
+  } catch {
+    await $.ui.toast('A empresa está ligada, mas o pedido não foi enviado. Envie-o como mensagem.')
+  }
 }
 
 const roleOf = (type: string | undefined): Role | undefined => {
@@ -63,6 +119,11 @@ const adopt = async ($: EngineInterface) => {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'brain', description: 'Abrir o painel do segundo cérebro' })
+    await $.command.register({ name: 'core-brain', description: 'Acionar a empresa de agentes', argumentHint: 'init | <pedido> | segue | off' })
+    if ((await read($, mode)).active !== 'off') {
+      staff = []
+      await hire($)
+    }
     // Memory outlives the session: what earlier agents learned in this project comes back.
     const kept = await $.store.get(await notesKey($))
     if (kept && typeof kept === 'object') {
@@ -81,6 +142,41 @@ export const register: Register = on => {
     await $.ui.open(FULL)
 
     return { text: 'Painel aberto em tela cheia (Esc fecha).' }
+  })
+
+  on('command.run', { command: 'core-brain' }, async ($, e) => {
+    const command = parseCommand(e.args)
+    if (command.kind === 'usage') return { text: await report($) }
+    if (command.kind === 'release') {
+      return { text: (await read($, mode)).active === 'off' ? 'A empresa está desligada.' : await releaseNext($) }
+    }
+    if (command.kind === 'off') {
+      await dismiss($)
+
+      return { text: 'Empresa desligada. O plano e o painel ficam.' }
+    }
+    await hire($)
+    const { max, direct } = command
+    await update($, mode, () => ({ active: command.kind === 'init' ? 'session' as const : 'once' as const, max, direct }))
+    if (command.kind === 'init') return { text: 'Empresa ligada nesta sessão.' }
+    void send($, command.request)
+
+    return { text: 'Empresa ligada para este pedido.' }
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    const typed = !e.command && PERSON.includes(e.origin?.kind ?? '') && isRelease(e.text)
+    if (typed && (await read($, mode)).active !== 'off') await releaseNext($)
+
+    return next(e)
+  })
+
+  on('prompt.compose', async ($, e, next) => {
+    const composed = await next(e)
+    const now = await read($, mode)
+    if (now.active === 'off') return composed
+
+    return { sections: [...composed.sections, { id: 'second-brain:coordenacao', text: coordination(now), scope: 'session' as const }] }
   })
 
   on('agent.spawn', async ($, e, next) => {
@@ -133,6 +229,14 @@ export const register: Register = on => {
           await $.store.set(await notesKey($), await read($, notes))
         }
       }
+    }
+
+    // A one-request company leaves when its plan is delivered and nobody is still working.
+    if (id === undefined && (await read($, mode)).active === 'once') {
+      const { tasks } = await read($, plan)
+      const list = await read($, agents)
+      const delivered = tasks.length > 0 && tasks.every(t => statusOf(t, list, tasks) === 'done')
+      if (delivered && !(await $.agent.list()).some(a => a.status === 'running')) await dismiss($)
     }
 
     return next(e)

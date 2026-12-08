@@ -57,6 +57,8 @@ declare module 'claude-code' {
       notes: Shaped<Record<string, string>>
       picked: string
       plan: Shaped<Plan>
+      mode: Mode
+      release: Release
     }
   }
 }
