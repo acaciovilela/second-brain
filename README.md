@@ -36,9 +36,6 @@ Responda `y` para adicionar o marketplace e escolha o escopo:
 
 Depois abra uma sessão nova.
 
-> [!NOTE]
-> O repositório é **privado**: só instala quem foi convidado no GitHub e tem o GitHub configurado no computador.
-
 **Requisitos:** uma versão do Claude Code com suporte a mods (testado na 2.1.335). O dashboard gráfico aparece no app desktop; no terminal o painel é em texto.
 
 ## 🚀 Começando
