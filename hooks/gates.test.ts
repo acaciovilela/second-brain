@@ -16,6 +16,8 @@ test('each release opens the next sector of that phase only', async () => {
 })
 
 test('only a bare release word releases', async () => {
-  expect(isRelease(' Pode seguir. ')).toBe(true)
+  expect(isRelease(' Segue. ')).toBe(true)
+  // Everyday answers to some other question must not open a pause.
+  for (const reply of ['Aprovado', 'aprovo', 'continua', 'pode continuar', 'pode seguir', 'seguir']) expect(isRelease(reply)).toBe(false)
   expect(isRelease('segue, mas troca o banco')).toBe(false)
 })

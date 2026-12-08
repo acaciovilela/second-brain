@@ -34,7 +34,7 @@
 ## Decisões que detalham o documento
 
 - A liberação das pausas fica no `$.store`, não no arquivo do plano, para o modelo não poder liberar a si mesmo.
-- Libera quem envia exatamente "segue", "seguir", "pode seguir", "aprovado", "aprovo", "continua" ou "pode continuar", ou `/core-brain segue`.
+- Libera quem envia exatamente "segue", ou `/core-brain segue`. (Revisto: as outras palavras respondiam a outras perguntas e liberavam sem querer.)
 - `pesquisador` pode agir durante o planejamento (só lê).
 - Rejeição de uma tarefa de verificação vale para as dependências dela. A tarefa rejeitada fica no estado `rework`.
 - A ação atual (muda a cada ferramenta) aparece na segunda coluna, não nos cartões da empresa, para não reiniciar a animação.

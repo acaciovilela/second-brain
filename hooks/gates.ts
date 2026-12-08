@@ -21,8 +21,6 @@ const SECTORS: Record<Sector, string> = {
   entrega: 'Entrega',
 }
 
-const WORDS = ['segue', 'seguir', 'pode seguir', 'aprovado', 'aprovo', 'continua', 'pode continuar']
-
 /** By number and name: a renamed or reordered phase does not inherit another's release. */
 export const phaseKey = (phase: Phase) => `${phase.n}:${phase.name}`
 
@@ -41,4 +39,5 @@ export const advance = (release: Release, phase: Phase): Release => ({
   [phaseKey(phase)]: Math.min(3, (release[phaseKey(phase)] ?? 0) + 1) as 1 | 2 | 3,
 })
 
-export const isRelease = (text: string) => WORDS.includes(text.trim().toLowerCase().replace(/[.!]+$/, ''))
+/** One word only, the one the company asks for: "aprovado" or "continua" usually answer something else. */
+export const isRelease = (text: string) => text.trim().toLowerCase().replace(/[.!]+$/, '') === 'segue'
