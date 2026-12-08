@@ -2,7 +2,7 @@
 
 Mod do Claude Code: painel com as tarefas do projeto, os agentes em execução e a memória deixada por tarefa. Só observa: não altera modelo nem prompt.
 
-Esta pasta é a instalação (`~/.claude/skills/second-brain`): carrega em toda sessão nova.
+Instalação: o link `~/.claude/skills/second-brain` aponta para esta pasta, e o mod carrega em toda sessão nova (com o volume montado).
 
 ## Uso
 
