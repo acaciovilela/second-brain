@@ -1,3 +1,9 @@
+export type Role = 'planejador' | 'pesquisador' | 'arquiteto' | 'designer' | 'desenvolvedor' | 'testador' | 'revisor' | 'documentador'
+export type Level = 'simples' | 'normal' | 'dificil'
+export type Model = 'haiku' | 'sonnet' | 'opus' | 'fable'
+export type Sector = 'plano' | 'desenho' | 'construcao' | 'verificacao' | 'entrega'
+export type Verdict = 'aprovado' | 'reprovado'
+
 /**
  * `hint` tells this plan's agents apart from older ones with the same number.
  * `commit` marks delivered work: the agent list is lost with the session, git is not.
