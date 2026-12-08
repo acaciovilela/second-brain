@@ -23,6 +23,9 @@ export type Task = {
 }
 
 export type Phase = { n: number; name: string }
+/** How many pauses the user released, per phase (`n:name`). */
+export type Release = Record<string, 0 | 1 | 2 | 3>
+export type Mode = { active: 'off' | 'once' | 'session'; max: boolean; direct: boolean }
 export type Plan = { project: string; phases: Phase[]; tasks: Task[] }
 
 /** One execution of an agent on a task. */
