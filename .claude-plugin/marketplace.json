@@ -1,0 +1,12 @@
+{
+  "name": "second-brain",
+  "description": "Mod Segundo cérebro para o Claude Code",
+  "owner": { "name": "Acácio Vilela" },
+  "plugins": [
+    {
+      "name": "second-brain",
+      "source": "./",
+      "description": "Empresa de 8 agentes acionada por /core-brain, com pausas por etapa, modelo mínimo por tarefa e dashboard animado"
+    }
+  ]
+}

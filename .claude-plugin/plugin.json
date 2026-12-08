@@ -1,1 +1,1 @@
-{ "name": "second-brain", "version": "0.3.0", "description": "Empresa de 8 agentes acionada por /core-brain, com pausas por etapa, modelo mínimo por tarefa e dashboard animado", "types": "./types/index.d.ts" }
+{ "name": "second-brain", "version": "0.3.0", "author": { "name": "Acácio Vilela" }, "description": "Empresa de 8 agentes acionada por /core-brain, com pausas por etapa, modelo mínimo por tarefa e dashboard animado", "types": "./types/index.d.ts" }
