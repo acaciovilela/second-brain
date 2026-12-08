@@ -1,59 +1,106 @@
-import type { Agent, Task } from '../types'
+import type { Level, Phase, Plan, Role, Run, Task } from '../types'
+import { ROLES } from './company'
 
 /** Per project: each folder a session runs in keeps its own plan. */
 export const PLAN_FILE = '.claude/second-brain.json'
+/** Per phase. */
 const LIMIT = 24
+const LEVELS: Level[] = ['simples', 'normal', 'dificil']
+
+export const EMPTY_PLAN: Plan = { project: '', phases: [], tasks: [] }
 
 const str = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback)
+const index = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
 
-/** The file is written by hand or by a model: keep only what can be drawn. */
-export const readPlan = (source: string): Task[] => {
-  let raw: unknown
+/** The file is written by hand or by a model: keep only what can be drawn. `undefined` is not JSON (yet). */
+export const readPlan = (source: string): Plan | undefined => {
+  let raw: { project?: unknown; phases?: unknown; tasks?: unknown } | null
   try {
     raw = JSON.parse(source)
   } catch {
-    return []
+    return undefined
   }
-  const list = (raw as { tasks?: unknown } | null)?.tasks
-  if (!Array.isArray(list)) return []
+  const names = new Map<number, string>()
+  for (const one of list(raw?.phases) as (Partial<Phase> | null)[]) {
+    if (index(one?.n) && str(one?.name)) names.set(one.n, str(one.name).slice(0, 40))
+  }
+  const first = names.keys().next().value ?? 1
   const tasks = new Map<number, Task>()
-  for (const one of list) {
-    const n = (one as Partial<Task> | null)?.n
-    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || !str(one.name)) continue
-    tasks.set(n, {
-      n,
+  for (const one of list(raw?.tasks) as (Record<string, unknown> | null)[]) {
+    if (!one || !index(one.n) || !str(one.name)) continue
+    const role = str(one.role)
+    tasks.set(one.n, {
+      n: one.n,
       name: str(one.name).slice(0, 40),
       area: str(one.area, 'tarefas').slice(0, 40) || 'tarefas',
-      deps: Array.isArray(one.deps) ? one.deps.filter((d: unknown) => typeof d === 'number') : [],
+      deps: list(one.deps).filter((d): d is number => typeof d === 'number'),
       makes: str(one.makes).slice(0, 80),
       hint: str(one.hint),
       ...(str(one.commit) ? { commit: str(one.commit) } : {}),
+      phase: index(one.phase) ? one.phase : first,
+      ...(Object.hasOwn(ROLES, role) ? { role: role as Role } : {}),
+      level: LEVELS.includes(one.level as Level) ? (one.level as Level) : 'normal',
+      skills: list(one.skills).filter((s): s is string => typeof s === 'string' && s !== '').slice(0, 2),
     })
   }
-  const kept = [...tasks.values()].slice(0, LIMIT)
+  const count = new Map<number, number>()
+  const kept = [...tasks.values()].filter(task => {
+    count.set(task.phase, (count.get(task.phase) ?? 0) + 1)
 
-  return kept.map(task => ({ ...task, deps: task.deps.filter(d => d !== task.n && kept.some(t => t.n === d)) }))
+    return count.get(task.phase)! <= LIMIT
+  })
+  for (const task of kept) if (!names.has(task.phase)) names.set(task.phase, names.size ? `Fase ${task.phase}` : 'Plano')
+
+  return {
+    project: str(raw?.project).slice(0, 60),
+    phases: [...names].map(([n, name]) => ({ n, name })),
+    tasks: kept.map(task => ({ ...task, deps: task.deps.filter(d => d !== task.n && kept.some(t => t.n === d)) })),
+  }
 }
 
-/** "T3 loop" implements, "R3 …" reviews, "F3 …" fixes. */
+/** "T3 …" binds a run to task 3. */
 export const parse = (description: string, tasks: Task[]) => {
-  const found = /^([TRF])(\d+)\b/.exec(description)
-  if (!found) return undefined
-  const task = tasks.find(one => one.n === Number(found[2]))
+  const found = /^T(\d+)\b/.exec(description)
 
-  return task && { kind: found[1] as Agent['kind'], task }
+  return found ? tasks.find(one => one.n === Number(found[1])) : undefined
 }
 
 export const keyOf = (task: Task) => `${task.n}:${task.name}:${task.hint}`
 
-/** The agents that worked on this task, not on an earlier plan's task with the same number. */
-export const agentsOf = (task: Task, agents: Agent[]) => agents.filter(a => a.key === keyOf(task))
+/** The runs that worked on this task, not on an earlier plan's task with the same number. */
+export const agentsOf = (task: Task, runs: Run[]) => runs.filter(a => a.key === keyOf(task))
 
-export const statusOf = (task: Task, agents: Agent[]) => {
-  const mine = agentsOf(task, agents)
-  if (mine.some(a => a.status === 'running')) return 'running'
-  if (task.commit) return 'done'
-  const last = mine.filter(a => a.kind !== 'R').at(-1)
+export const isVerifier = (role: Role | undefined) => role !== undefined && ROLES[role].sector === 'verificacao'
 
-  return last ? last.status : 'pending'
+/** A verification task judges what it depends on; a verifier sent to any other task judges that one. */
+const judged = (run: Run, tasks: Task[]) => {
+  const task = tasks.find(one => keyOf(one) === run.key)
+  if (!task) return []
+  if (!isVerifier(task.role) || !task.deps.length) return [task.n]
+
+  return task.deps
 }
+
+const verdictsOn = (task: Task, runs: Run[], tasks: Task[]) =>
+  runs.filter(a => a.verdict && judged(a, tasks).includes(task.n)).sort((a, b) => a.startedAt - b.startedAt)
+
+export const statusOf = (task: Task, runs: Run[], tasks: Task[]) => {
+  const mine = agentsOf(task, runs)
+  if (mine.some(a => a.status === 'running')) return 'running'
+  const last = verdictsOn(task, runs, tasks).at(-1)
+  const rebuilt = last && mine.some(a => !isVerifier(a.role) && a.status === 'done' && a.startedAt > last.startedAt)
+  if (last?.verdict === 'reprovado' && !rebuilt) return 'rework'
+  if (task.commit) return 'done'
+  const own = mine.filter(a => isVerifier(task.role) || !isVerifier(a.role)).at(-1)
+
+  return own ? own.status : 'pending'
+}
+
+/** What makes the next attempt climb a model. A refused fable run is not the work failing. */
+export const failuresOf = (task: Task, runs: Run[], tasks: Task[]) =>
+  agentsOf(task, runs).filter(a => a.status === 'failed' && !a.model.includes('fable')).length +
+  verdictsOn(task, runs, tasks).filter(a => a.verdict === 'reprovado').length
+
+export const currentPhase = (plan: Plan, runs: Run[]) =>
+  plan.phases.find(phase => plan.tasks.some(t => t.phase === phase.n && statusOf(t, runs, plan.tasks) !== 'done'))

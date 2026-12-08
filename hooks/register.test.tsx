@@ -17,20 +17,22 @@ const PANE = {
 } as const
 
 test('the plan file keeps only what can be drawn', async () => {
-  expect(readPlan('not json')).toEqual([])
-  expect(readPlan('{"tasks":[{"name":"sem n"},null]}')).toEqual([])
-  expect(readPlan(PLAN)[1]?.deps).toEqual([1])
-  expect(parse('T2 tela', readPlan(PLAN))?.task.n).toBe(2)
-  expect(parse('T7 nada', readPlan(PLAN))).toBe(undefined)
-  expect(graph(readPlan(PLAN), []).includes('<fiscal>')).toBe(false)
+  expect(readPlan('not json')).toBe(undefined)
+  expect(readPlan('{"tasks":[{"name":"sem n"},null]}')?.tasks).toEqual([])
+  const { tasks } = readPlan(PLAN)!
+  expect(tasks[1]?.deps).toEqual([1])
+  expect(parse('T2 tela', tasks)?.n).toBe(2)
+  expect(parse('T7 nada', tasks)).toBe(undefined)
+  expect(graph(tasks, []).includes('<fiscal>')).toBe(false)
 })
 
 test('a committed task stays delivered without any agent; a running agent wins', async () => {
-  const [first, second] = readPlan(PLAN)
-  expect(statusOf(first!, [])).toBe('done')
-  expect(statusOf(second!, [])).toBe('pending')
-  const busy = { id: 'a', task: 1, key: '1:Consultas:fiscal tools', kind: 'F', model: 'x', status: 'running', activity: '', calls: 0, tokens: 0, seconds: 0 } as const
-  expect(statusOf(first!, [busy])).toBe('running')
+  const { tasks } = readPlan(PLAN)!
+  const [first, second] = tasks
+  expect(statusOf(first!, [], tasks)).toBe('done')
+  expect(statusOf(second!, [], tasks)).toBe('pending')
+  const busy = { id: 'a', task: 1, key: '1:Consultas:fiscal tools', phase: 1, model: 'x', reason: '', status: 'running' as const, activity: '', calls: 0, tokens: 0, seconds: 0, startedAt: 1, skills: [] }
+  expect(statusOf(first!, [busy], tasks)).toBe('running')
 })
 
 for (const hasPlan of [true, false]) {

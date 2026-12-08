@@ -7,15 +7,19 @@ Escreva `.claude/second-brain.json` na pasta onde a sessão roda:
 
 ```json
 {
+  "project": "Área do cliente",
+  "phases": [{ "n": 1, "name": "Login" }],
   "tasks": [
-    { "n": 1, "name": "Consultas", "area": "backend", "deps": [], "makes": "app/tools/", "hint": "fiscal tools" },
-    { "n": 2, "name": "Revisão", "area": "qualidade", "deps": [1], "makes": "diff completo", "hint": "fiscal review", "commit": "50ba7d4b" }
+    { "n": 1, "name": "API de sessão", "phase": 1, "role": "desenvolvedor", "level": "normal", "area": "backend", "deps": [], "makes": "src/auth/", "hint": "auth api", "skills": [] },
+    { "n": 2, "name": "Revisão do login", "phase": 1, "role": "revisor", "level": "simples", "deps": [1], "hint": "auth review", "commit": "50ba7d4b" }
   ]
 }
 ```
 
-- `n` (inteiro) e `name` são obrigatórios; o resto é opcional. Até 24 tarefas.
-- `area` agrupa as tarefas no desenho.
-- Descreva cada agente começando por `T<n>` (implementa), `R<n>` (revisa) ou `F<n>` (corrige) e incluindo o `hint`, ex.: "T1 fiscal tools".
+- `n` (inteiro, único no plano inteiro) e `name` são obrigatórios. Até 24 tarefas por fase.
+- `role`: planejador, pesquisador, arquiteto, designer, desenvolvedor, testador, revisor ou documentador.
+- `level`: simples, normal ou dificil. `skills`: no máximo duas, e nenhuma que precise falar com o usuário.
+- A tarefa de testador ou revisor julga as tarefas em `deps`.
+- Descreva cada agente começando por `T<n>` e incluindo o `hint`, ex.: "T1 auth api".
 - Ao entregar uma tarefa, grave o hash do commit em `commit`: é o que a marca como pronta depois que a sessão acaba.
-- Plano novo substitui o anterior. O arquivo é local: não o inclua em commits sem o usuário pedir.
+- Pedido novo acrescenta fases; o plano só é substituído num projeto novo. O arquivo é local: não o inclua em commits sem o usuário pedir.

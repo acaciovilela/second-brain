@@ -6,31 +6,54 @@ export type Verdict = 'aprovado' | 'reprovado'
 
 /**
  * `hint` tells this plan's agents apart from older ones with the same number.
- * `commit` marks delivered work: the agent list is lost with the session, git is not.
+ * `commit` marks delivered work: the run list is lost with the session, history is not.
  */
-export type Task = { n: number; name: string; area: string; deps: number[]; makes: string; hint: string; commit?: string }
+export type Task = {
+  n: number
+  name: string
+  area: string
+  deps: number[]
+  makes: string
+  hint: string
+  commit?: string
+  phase: number
+  role?: Role
+  level: Level
+  skills: string[]
+}
 
-export type Agent = {
+export type Phase = { n: number; name: string }
+export type Plan = { project: string; phases: Phase[]; tasks: Task[] }
+
+/** One execution of an agent on a task. */
+export type Run = {
   id: string
   task: number
   /** Which task of which plan: numbers repeat between plans. */
   key: string
-  kind: 'T' | 'R' | 'F'
+  phase: number
+  role?: Role
   model: string
+  /** Why this model. */
+  reason: string
   status: 'running' | 'done' | 'failed'
+  verdict?: Verdict
   activity: string
   calls: number
   tokens: number
   seconds: number
+  startedAt: number
+  endedAt?: number
+  skills: string[]
 }
 
 declare module 'claude-code' {
   interface PluginState {
     'second-brain': {
-      agents: Shaped<Agent[]>
+      agents: Shaped<Run[]>
       notes: Shaped<Record<string, string>>
       picked: string
-      plan: Shaped<Task[]>
+      plan: Shaped<Plan>
     }
   }
 }

@@ -1,18 +1,19 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Agent, Task } from '../types'
+import type { Role, Run } from '../types'
+import { ROLES } from './company'
 import { W, graph, heightOf } from './graph'
 import { PANEL_W, noteKey, panel } from './panel'
-import { PLAN_FILE, keyOf, parse, readPlan, statusOf } from './plan'
+import { EMPTY_PLAN, PLAN_FILE, isVerifier, keyOf, parse, readPlan, statusOf } from './plan'
 
 const PANE = 'second-brain'
 const FULL = { id: PANE, title: 'Segundo cérebro', placement: 'full', closeOnEscape: true } as const
-const agents = atom({ plugin: 'second-brain', key: 'agents' } as const, [] as Agent[], { shape: 'agents-3' })
+const agents = atom({ plugin: 'second-brain', key: 'agents' } as const, [] as Run[], { shape: 'agents-4' })
 const notes = atom({ plugin: 'second-brain', key: 'notes' } as const, {} as Record<string, string>, { shape: 'notes-2' })
 const picked = atom({ plugin: 'second-brain', key: 'picked' } as const, '1')
 
-const plan = atom({ plugin: 'second-brain', key: 'plan' } as const, [] as Task[], { shape: 'plan-1' })
+const plan = atom({ plugin: 'second-brain', key: 'plan' } as const, EMPTY_PLAN, { shape: 'plan-2' })
 
 const DOCK = { id: PANE, title: 'Segundo cérebro', columns: 120 } as const
 const EMPTY = `Sem tarefas neste projeto. Peça ao Claude: "registre o plano no segundo cérebro" (grava ${PLAN_FILE}).`
@@ -21,33 +22,40 @@ const notesKey = async ($: EngineInterface) => `notes:${await $.session.cwd()}`
 
 /** Re-reads the project's plan. A missing file is an empty plan; the pane opens when one first appears. */
 const load = async ($: EngineInterface) => {
-  let next: Task[] = []
+  const before = await read($, plan)
+  let next = EMPTY_PLAN
   try {
-    next = readPlan(await $.fs.read(`${await $.session.cwd()}/${PLAN_FILE}`))
+    // A file caught half-written keeps the last good plan.
+    next = readPlan(await $.fs.read(`${await $.session.cwd()}/${PLAN_FILE}`)) ?? before
   } catch {
     // No plan here.
   }
-  const before = await read($, plan)
   if (JSON.stringify(before) !== JSON.stringify(next)) await update($, plan, () => next)
-  if (!before.length && next.length) void $.ui.open(DOCK)
+  if (!before.tasks.length && next.tasks.length) void $.ui.open(DOCK)
 
   return next
 }
 
-const LABEL = { T: 'implementa', R: 'revisa', F: 'corrige' }
-const MARK = { running: '●', done: '✓', failed: '✗' }
+const roleOf = (type: string | undefined): Role | undefined => {
+  const name = type?.replace(/^second-brain:/, '') ?? ''
+
+  return name !== type && Object.hasOwn(ROLES, name) ? (name as Role) : undefined
+}
+const MARK = { running: '●', done: '✓', failed: '✗', rework: '↻' }
 
 /** Adopts agents the spawn hook never saw (started before the mod loaded). */
 const adopt = async ($: EngineInterface) => {
-  const tasks = await read($, plan)
+  const { tasks } = await read($, plan)
   if (!tasks.length) return
   const known = new Set((await read($, agents)).map(a => a.id))
-  const found: Agent[] = (await $.agent.list()).flatMap(info => {
-    const hit = parse(info.description, tasks)
-    if (!hit || known.has(info.id) || !info.description.includes(hit.task.hint)) return []
+  const found: Run[] = (await $.agent.list()).flatMap(info => {
+    const task = parse(info.description, tasks)
+    if (!task || known.has(info.id) || !info.description.includes(task.hint)) return []
     const status = info.status === 'completed' || info.status === 'idle' ? 'done' : info.status === 'failed' || info.status === 'killed' ? 'failed' : 'running'
 
-    return [{ id: info.id, task: hit.task.n, key: keyOf(hit.task), kind: hit.kind, model: 'padrão', status, activity: 'em andamento', calls: 0, tokens: 0, seconds: 0 }]
+    const run: Run = { id: info.id, task: task.n, key: keyOf(task), phase: task.phase, ...(task.role ? { role: task.role } : {}), model: 'padrão', reason: '', status, activity: 'em andamento', calls: 0, tokens: 0, seconds: 0, startedAt: Date.now(), skills: task.skills }
+
+    return [run]
   })
   if (found.length) await update($, agents, list => [...list, ...found.filter(f => !list.some(a => a.id === f.id))])
 }
@@ -67,7 +75,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'brain' }, async $ => {
-    const tasks = await load($)
+    const { tasks } = await load($)
     if (!tasks.length) return { text: EMPTY }
     await adopt($)
     await $.ui.open(FULL)
@@ -77,15 +85,16 @@ export const register: Register = on => {
 
   on('agent.spawn', async ($, e, next) => {
     // The plan may have been written earlier in this same turn.
-    const hit = /^[TRF]\d/.test(e.description) ? parse(e.description, await load($)) : undefined
-    if (!hit || e.resume) return next(e)
+    const task = /^T\d/.test(e.description) ? parse(e.description, (await load($)).tasks) : undefined
+    if (!task || e.resume) return next(e)
 
     // Observes only: the caller chooses the model and writes the prompt.
     const model = e.model ?? 'padrão'
     const started = await next(e)
     const id = started.agentId
     if (id !== undefined) {
-      const agent: Agent = { id, task: hit.task.n, key: keyOf(hit.task), kind: hit.kind, model, status: 'running', activity: 'iniciando', calls: 0, tokens: 0, seconds: 0 }
+      const role = roleOf(e.subagentType) ?? task.role
+      const agent: Run = { id, task: task.n, key: keyOf(task), phase: task.phase, ...(role ? { role } : {}), model, reason: '', status: 'running', activity: 'iniciando', calls: 0, tokens: 0, seconds: 0, startedAt: Date.now(), skills: task.skills }
       await update($, agents, list => [...list.filter(a => a.id !== id), agent])
     }
 
@@ -117,8 +126,8 @@ export const register: Register = on => {
       await update($, agents, list =>
         list.map(a => (a.id === id ? { ...a, status, activity: e.reason, tokens: a.tokens + spent, seconds: a.seconds + Math.round(e.durationMs / 1000) } : a)),
       )
-      if (status === 'done' && mine.kind !== 'R') {
-        const task = (await read($, plan)).find(t => keyOf(t) === mine.key)
+      if (status === 'done' && !isVerifier(mine.role)) {
+        const task = (await read($, plan)).tasks.find(t => keyOf(t) === mine.key)
         if (task) {
           await update($, notes, now => ({ ...now, [noteKey(task)]: e.answer.slice(0, 900) }))
           await $.store.set(await notesKey($), await read($, notes))
@@ -133,7 +142,7 @@ export const register: Register = on => {
     const list = await read($, agents)
     const memory = await read($, notes)
     const choice = await read($, picked)
-    const tasks = await read($, plan)
+    const { tasks } = await read($, plan)
     const rows = [...list].reverse().slice(0, 14)
     const table = $.ui.resolve(e)
     const { Box, Text, Button } = table
@@ -150,10 +159,10 @@ export const register: Register = on => {
     const taskList = (
       <Box flexDirection="column">
         <Text bold>
-          Tarefas ({tasks.filter(t => statusOf(t, list) === 'done').length}/{tasks.length})
+          Tarefas ({tasks.filter(t => statusOf(t, list, tasks) === 'done').length}/{tasks.length})
         </Text>
         {tasks.map(t => {
-          const status = statusOf(t, list)
+          const status = statusOf(t, list, tasks)
 
           return (
             <Text dimColor={status === 'pending'}>
@@ -191,8 +200,7 @@ export const register: Register = on => {
               ))}
               {list.filter(a => a.status === 'running').map(a => (
                 <Text dimColor>
-                  ● {a.kind}
-                  {a.task} · {a.calls} ações · {a.activity}
+                  ● T{a.task} · {a.calls} ações · {a.activity}
                 </Text>
               ))}
               <table.Svg source={column.memory.source} alt="Memória da tarefa" width={columnWidth} height={Math.round((columnWidth * column.memory.height) / PANEL_W)} />
@@ -204,8 +212,7 @@ export const register: Register = on => {
                 <Text bold>{summary}</Text>
                 {rows.map(a => (
                   <Text dimColor={a.status === 'done'}>
-                    {MARK[a.status]} {a.kind}
-                    {a.task} {LABEL[a.kind]} · {a.model} · {a.calls} ações · {a.activity}
+                    {MARK[a.status]} T{a.task} {a.role ? ROLES[a.role].title : 'agente'} · {a.model} · {a.calls} ações · {a.activity}
                   </Text>
                 ))}
               </Box>

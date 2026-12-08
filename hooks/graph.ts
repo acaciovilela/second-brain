@@ -1,10 +1,10 @@
-import type { Agent, Task } from '../types'
+import type { Run, Task } from '../types'
 import { agentsOf, statusOf } from './plan'
 
 export const W = 760
-type Status = 'pending' | 'running' | 'done' | 'failed'
-export const NEON: Record<Status, string> = { pending: '#4b5a7a', running: '#ffcf33', done: '#2dfcae', failed: '#ff3d6e' }
-export const STATE: Record<Status, string> = { pending: 'na fila', running: 'em execução', done: 'entregue', failed: 'falhou' }
+type Status = 'pending' | 'running' | 'done' | 'failed' | 'rework'
+export const NEON: Record<Status, string> = { pending: '#4b5a7a', running: '#ffcf33', done: '#2dfcae', failed: '#ff3d6e', rework: '#ff3d6e' }
+export const STATE: Record<Status, string> = { pending: 'na fila', running: 'em execução', done: 'entregue', failed: 'falhou', rework: 'retrabalho' }
 export const MODEL_COLOR: Record<string, string> = { haiku: '#22f0ff', sonnet: '#5b8cff', opus: '#d15bff' }
 
 const ACCENTS = ['#22f0ff', '#ff4fd8', '#a6ff4d', '#ffcf33', '#5b8cff']
@@ -95,14 +95,14 @@ const conduit = (a: Pod, b: Pod) => {
   return `M${a.x} ${from}C${a.x} ${middle} ${b.x} ${middle} ${b.x} ${to}`
 }
 
-export const graph = (tasks: Task[], agents: Agent[], notes = 0) => {
+export const graph = (tasks: Task[], agents: Run[], notes = 0) => {
   const { pods: spots, zones: areas, height: H } = layout(tasks)
   const links = tasks.flatMap(task =>
     task.deps.map(dep => {
       const source = tasks.find(t => t.n === dep)!
       const path = conduit(spots.get(dep)!, spots.get(task.n)!)
-      const live = statusOf(task, agents) === 'running'
-      const fed = statusOf(source, agents) === 'done'
+      const live = statusOf(task, agents, tasks) === 'running'
+      const fed = statusOf(source, agents, tasks) === 'done'
       const color = live ? NEON.running : fed ? NEON.done : '#2a3556'
       // Data only travels from work already delivered.
       const packets = live
@@ -117,7 +117,7 @@ export const graph = (tasks: Task[], agents: Agent[], notes = 0) => {
 
   const pods = tasks.map(task => {
     const { x, y, accent } = spots.get(task.n)!
-    const status = statusOf(task, agents)
+    const status = statusOf(task, agents, tasks)
     const live = status === 'running'
     const mine = agentsOf(task, agents)
     const worker = mine.filter(a => a.status === 'running').at(-1) ?? mine.at(-1)
@@ -136,14 +136,14 @@ export const graph = (tasks: Task[], agents: Agent[], notes = 0) => {
       : text(x, y + 68, 'sem agente', 10, '#6c7a9c')
     const check = status === 'done'
       ? `<circle cx="${x + 54}" cy="${y - 50}" r="9" fill="#0b1020" stroke="${color}" stroke-width="2"/><path d="M${x + 50} ${y - 50}l3 3 6-6" stroke="${color}" stroke-width="2" fill="none"/>`
-      : status === 'failed'
+      : status === 'failed' || status === 'rework'
         ? `<circle cx="${x + 54}" cy="${y - 50}" r="9" fill="${color}">${anim('opacity', '1;0.3;1', 0.8)}</circle><path d="M${x + 50} ${y - 54}l8 8M${x + 58} ${y - 54}l-8 8" stroke="#0b1020" stroke-width="2"/>`
         : ''
 
     return `<g><title>T${task.n} ${esc(task.name)}: ${esc(task.makes)} (${STATE[status]})</title><rect x="${x - 62}" y="${y - 56}" width="124" height="90" rx="12" fill="#0f1630" stroke="${color}" stroke-width="${live ? 2 : 1.2}"${live ? ' filter="url(#glow)"' : ''}/>${scan}<ellipse cx="${x - 22}" cy="${y + 16}" rx="20" ry="4" fill="${accent}" opacity="0.25"/>${worker ? droid(x - 28, y - 6, model, live) : `<circle cx="${x - 28}" cy="${y - 10}" r="14" fill="none" stroke="#4b5a7a" stroke-dasharray="3 4"/>`}<g transform="translate(${x + 24} ${y - 14})" opacity="${status === 'pending' ? 0.45 : 1}">${icon(task.area, color, live)}</g>${progress}${text(x, y + 49, task.name.length > 24 ? `${task.name.slice(0, 23)}…` : task.name, 12, '#eaf0ff', 'font-weight="600"')}${tag}${check}</g>`
   })
 
-  const done = tasks.filter(t => statusOf(t, agents) === 'done').length
+  const done = tasks.filter(t => statusOf(t, agents, tasks) === 'done').length
   const busy = agents.filter(a => a.status === 'running').length
   const ring = 2 * Math.PI * 34
 
@@ -151,7 +151,7 @@ export const graph = (tasks: Task[], agents: Agent[], notes = 0) => {
   const satellites = tasks.map((task, i) => {
     const angle = (i / tasks.length) * 2 * Math.PI
 
-    return `<circle cx="${Math.round(48 * Math.cos(angle))}" cy="${Math.round(48 * Math.sin(angle))}" r="3.5" fill="${NEON[statusOf(task, agents)]}"/>`
+    return `<circle cx="${Math.round(48 * Math.cos(angle))}" cy="${Math.round(48 * Math.sin(angle))}" r="3.5" fill="${NEON[statusOf(task, agents, tasks)]}"/>`
   }).join('')
   const core = `<g><title>Coordenação: distribui e confere as tarefas</title><g transform="translate(101 138)"><circle r="48" fill="none" stroke="#7c5cff" stroke-opacity="0.35" stroke-dasharray="2 6"/><g>${move('rotate', '0;360', busy ? 14 : 40)}${satellites}</g><circle r="34" fill="#0f1630" stroke="#2a3556" stroke-width="5"/><circle r="34" fill="none" stroke="${NEON.done}" stroke-width="5" stroke-dasharray="${(done / (tasks.length || 1)) * ring} ${ring}" transform="rotate(-90)" filter="url(#glow)"/>${text(0, 3, `${done}/${tasks.length}`, 18, '#eaf0ff', 'font-weight="700"')}${text(0, 17, 'prontas', 9, '#8fa0c8')}</g>${text(101, 205, 'Coordenação', 12, '#eaf0ff', 'font-weight="600"')}</g>`
 
