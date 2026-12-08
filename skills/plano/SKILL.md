@@ -1,9 +1,9 @@
 ---
 name: plano
-description: Registrar ou atualizar as tarefas no painel "segundo cérebro". Use quando o usuário pedir para acompanhar um plano no painel, ou quando o projeto já tiver .claude/second-brain.json e uma tarefa for entregue.
+description: Registrar ou atualizar as tarefas no painel "segundo cérebro". Use quando o usuário pedir para acompanhar um plano no painel, ou quando o projeto já tiver .second-brain/plan.json e uma tarefa for entregue.
 ---
 
-Escreva `.claude/second-brain.json` na pasta onde a sessão roda:
+Escreva `.second-brain/plan.json` na pasta onde a sessão roda:
 
 ```json
 {

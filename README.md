@@ -22,7 +22,7 @@ O histórico (execuções, memória e liberações) fica por pasta de projeto e 
 
 ## Uso do painel
 
-Em qualquer projeto, peça "registre o plano no segundo cérebro". Isso grava `.claude/second-brain.json` (formato em `skills/plano/SKILL.md`) e o painel abre sozinho ao fim do turno. `/brain` abre em tela cheia. Sem o arquivo, nada aparece.
+Em qualquer projeto, peça "registre o plano no segundo cérebro". Isso grava `.second-brain/plan.json` (formato em `skills/plano/SKILL.md`) e o painel abre sozinho ao fim do turno. `/brain` abre em tela cheia. Sem o arquivo, nada aparece.
 
 ## Desenvolvimento
 

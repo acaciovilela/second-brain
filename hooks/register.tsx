@@ -7,7 +7,7 @@ import { ROLES, modelFor, parseVerdict } from './company'
 import { advance, allowed, isRelease, phaseKey } from './gates'
 import { W, graph, heightOf } from './graph'
 import { PANEL_W, noteKey, panel } from './panel'
-import { EMPTY_PLAN, PLAN_FILE, currentPhase, failuresOf, isRefused, isVerifier, keyOf, parse, readPlan, statusOf } from './plan'
+import { EMPTY_PLAN, OLD_PLAN_FILE, PLAN_FILE, currentPhase, failuresOf, isRefused, isVerifier, keyOf, parse, readPlan, statusOf } from './plan'
 import { merge } from './records'
 import { agentSpec, coordination } from './roles'
 
@@ -91,7 +91,9 @@ const load = async ($: EngineInterface) => {
   let next = EMPTY_PLAN
   try {
     // A file caught half-written keeps the last good plan.
-    next = readPlan(await $.fs.read(`${await $.session.cwd()}/${PLAN_FILE}`)) ?? before
+    const cwd = await $.session.cwd()
+    const source = await $.fs.read(`${cwd}/${PLAN_FILE}`).catch(() => $.fs.read(`${cwd}/${OLD_PLAN_FILE}`))
+    next = readPlan(source) ?? before
   } catch {
     // No plan here.
   }
@@ -163,6 +165,10 @@ const delegate = async ($: EngineInterface, role: Role, description: string, res
   const phase = now.phases.find(p => p.n === task?.phase) ?? currentPhase(now, list) ?? now.phases.at(-1) ?? { n: 1, name: 'sem plano' }
   const { max, direct } = await read($, mode)
   const gate = allowed(role, phase, await read($, release), direct)
+  if (!gate.ok && !now.phases.length) {
+    // "segue" releases a phase of the plan: with no plan it would only go in circles.
+    return { deny: `Não há plano em ${PLAN_FILE}. Peça ao planejador para gravá-lo; se a gravação foi barrada, avise o usuário. Um "segue" agora não resolve.` }
+  }
   if (!gate.ok) return { deny: gate.why }
 
   const choice = modelFor({

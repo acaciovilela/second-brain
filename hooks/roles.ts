@@ -1,6 +1,6 @@
 import type { Mode, Role } from '../types'
 import { ROLES } from './company'
-import { PLAN_FILE } from './plan'
+import { OLD_PLAN_FILE, PLAN_FILE } from './plan'
 
 const VERDICT = 'Termine a resposta com uma linha `VEREDITO: aprovado` ou `VEREDITO: reprovado`. Sem essa linha o trabalho conta como reprovado.'
 
@@ -10,6 +10,7 @@ const BRIEFS: Record<Role, { does: string; how: string }> = {
     does: 'Quebra o pedido em fases e tarefas e grava o plano do projeto.',
     how: [
       `Grave ${PLAN_FILE} no formato da skill second-brain:plano e um documento legível em docs/planos/<data>-<assunto>.md com fases, tarefas, responsáveis e skills.`,
+      `Crie junto, se faltar, .second-brain/.gitignore com o conteúdo "*". Se só existir ${OLD_PLAN_FILE}, leve o conteúdo dele para ${PLAN_FILE}.`,
       'Pedido novo acrescenta fases; nunca apague as anteriores, a menos que o usuário tenha pedido um projeto novo.',
       'Cada tarefa tem um cargo, uma dificuldade e no máximo duas skills instaladas, nenhuma que precise conversar com o usuário.',
       'Não implemente. Responda com um resumo curto das fases e tarefas.',

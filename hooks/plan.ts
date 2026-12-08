@@ -2,7 +2,9 @@ import type { Level, Phase, Plan, Role, Run, Task } from '../types'
 import { ROLES } from './company'
 
 /** Per project: each folder a session runs in keeps its own plan. */
-export const PLAN_FILE = '.claude/second-brain.json'
+export const PLAN_FILE = '.second-brain/plan.json'
+/** Where it used to live: still read. Claude Code guards writes under `.claude/`, which stopped the planner. */
+export const OLD_PLAN_FILE = '.claude/second-brain.json'
 /** Per phase. */
 const LIMIT = 24
 const LEVELS: Level[] = ['simples', 'normal', 'dificil']
