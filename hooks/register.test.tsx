@@ -1,6 +1,5 @@
 import { expect, test } from 'claude-code/testing'
 
-import { graph } from './graph'
 import { parse, readPlan, statusOf } from './plan'
 
 const PLAN = JSON.stringify({
@@ -23,7 +22,6 @@ test('the plan file keeps only what can be drawn', async () => {
   expect(tasks[1]?.deps).toEqual([1])
   expect(parse('T2 tela', tasks)?.n).toBe(2)
   expect(parse('T7 nada', tasks)).toBe(undefined)
-  expect(graph(tasks, []).includes('<fiscal>')).toBe(false)
 })
 
 test('a committed task stays delivered without any agent; a running agent wins', async () => {

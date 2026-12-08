@@ -4,18 +4,21 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Entry, Mode, Role, Run, Saved } from '../types'
 import { USAGE, parseCommand } from './command'
 import { ROLES, modelFor, parseVerdict } from './company'
+import { floor } from './draw/floor'
+import { flow } from './draw/flow'
+import { header } from './draw/header'
+import { layout } from './draw/layout'
+import { side } from './draw/side'
+import type { Drawing } from './draw/svg'
 import { advance, allowed, isRelease, phaseKey } from './gates'
-import { W, graph, heightOf } from './graph'
-import { PANEL_W, panel } from './panel'
 import { EMPTY_PLAN, OLD_PLAN_FILE, PLAN_FILE, currentPhase, failuresOf, isRefused, isVerifier, keyOf, noteKey, parse, readPlan, statusOf } from './plan'
-import { merge } from './records'
+import { merge, metrics } from './records'
 import { agentSpec, coordination } from './roles'
 
 const PANE = 'second-brain'
 const FULL = { id: PANE, title: 'Segundo cérebro', placement: 'full', closeOnEscape: true } as const
 const agents = atom({ plugin: 'second-brain', key: 'agents' } as const, [] as Run[], { shape: 'agents-4' })
 const notes = atom({ plugin: 'second-brain', key: 'notes' } as const, {} as Record<string, string>, { shape: 'notes-2' })
-const picked = atom({ plugin: 'second-brain', key: 'picked' } as const, '1')
 
 const plan = atom({ plugin: 'second-brain', key: 'plan' } as const, EMPTY_PLAN, { shape: 'plan-2' })
 
@@ -354,85 +357,85 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const list = await read($, agents)
     const memory = await read($, notes)
-    const choice = await read($, picked)
-    const { tasks } = await read($, plan)
-    const rows = [...list].reverse().slice(0, 14)
+    const now = await read($, plan)
+    const company = await read($, mode)
+    const released = await read($, release)
     const table = $.ui.resolve(e)
     const { Box, Text, Button } = table
+    const { tasks } = now
     if (!tasks.length) return <Text dimColor>{EMPTY}</Text>
-    const task = tasks.find(t => String(t.n) === choice) ?? tasks[0]!
-    const H = heightOf(tasks)
-    // Full screen or a wide pane: graph on the left, tasks and agents on the right.
     const { bodyColumns, placement, scroll } = e.props
-    const isSplit = placement === 'full' || bodyColumns >= 120
-    const side = Math.max(46, Math.round(bodyColumns * 0.34))
-    // CSS pixels: fill the graph's column, never taller than the window when split.
-    const wide = Math.max(320, (isSplit ? bodyColumns - side - 2 : bodyColumns) * 8)
-    const width = Math.round(isSplit ? Math.min(wide, Math.max(W, (scroll.bodyRows * 18 * W) / H)) : wide)
-    const taskList = (
-      <Box flexDirection="column">
-        <Text bold>
-          Tarefas ({tasks.filter(t => statusOf(t, list, tasks) === 'done').length}/{tasks.length})
-        </Text>
-        {tasks.map(t => {
-          const status = statusOf(t, list, tasks)
 
-          return (
-            <Text dimColor={status === 'pending'}>
-              {status === 'pending' ? '○' : MARK[status]} T{t.n} {t.name}
-            </Text>
-          )
-        })}
-      </Box>
-    )
-    const summary = `Agentes (${list.filter(a => a.status === 'running').length} em execução)`
-    const column = panel(tasks, list, task.n, memory)
-    const columnWidth = Math.round(Math.max(320, (isSplit ? side : bodyColumns) * 8))
-    return (
-      <Box flexDirection={isSplit ? 'row' : 'column'} gap={isSplit ? 2 : 1}>
-        <Box flexDirection="column" gap={1}>
-          {placement !== 'full' && 'Svg' in table && <Button key="full" label="Tela cheia" onPress={() => $.ui.open(FULL)} />}
-          {'Svg' in table && (
-            <table.Svg source={graph(tasks, list, Object.keys(memory).length)} alt="Planta do escritório com as tarefas e os agentes" width={width} height={Math.round((width * H) / W)} isInteractive />
-          )}
-        </Box>
-        <Box flexDirection="column" gap={1} width={isSplit ? side : undefined}>
-          {'Select' in table && (
-            <table.Select
-              key="task"
-              label="Memória da tarefa"
-              value={String(task.n)}
-              options={tasks.map(t => ({ value: String(t.n), label: `T${t.n} ${t.name}` }))}
-              onSelect={value => update($, picked, () => value)}
-            />
-          )}
-          {e.surface !== 'terminal' && 'Svg' in table ? (
-            <Box flexDirection="column" gap={1}>
-              {[column.tasks, column.agents].map(part => (
-                <table.Svg source={part.source} alt={summary} width={columnWidth} height={Math.round((columnWidth * part.height) / PANEL_W)} />
-              ))}
-              {list.filter(a => a.status === 'running').map(a => (
-                <Text dimColor>
-                  ● T{a.task} · {a.calls} ações · {a.activity}
-                </Text>
-              ))}
-              <table.Svg source={column.memory.source} alt="Memória da tarefa" width={columnWidth} height={Math.round((columnWidth * column.memory.height) / PANEL_W)} />
-            </Box>
-          ) : (
-            <Box flexDirection="column" gap={1}>
-              {taskList}
-              <Box flexDirection="column">
-                <Text bold>{summary}</Text>
-                {rows.map(a => (
-                  <Text dimColor={a.status === 'done'}>
-                    {MARK[a.status]} T{a.task} {a.role ? ROLES[a.role].title : 'agente'} · {a.model} · {a.calls} ações · {a.activity}
-                  </Text>
-                ))}
+    if (e.surface !== 'terminal' && 'Svg' in table) {
+      const sizes = layout(bodyColumns, scroll.bodyRows)
+      const m = metrics(now, list, Date.now())
+      const image = (drawing: Drawing, alt: string) => (
+        <table.Svg source={drawing.source} alt={alt} width={Math.round(drawing.width * sizes.scale)} height={Math.round(drawing.height * sizes.scale)} isInteractive />
+      )
+      const top = image(header(now, m, list, released, company, sizes.header), `Fase ${m.phase}: ${m.done} de ${m.total} tarefas prontas, ${m.active} agentes ativos`)
+      const column = image(side(now, list, await read($, activity), memory, released, company, sizes.side), 'Em execução, próximas tarefas, atividade e memória')
+      if (sizes.kind === 'full') {
+        return (
+          <Box flexDirection="column" gap={1}>
+            {placement !== 'full' && <Button key="full" label="Tela cheia" onPress={() => $.ui.open(FULL)} />}
+            {top}
+            <Box flexDirection="row" gap={2}>
+              <Box flexDirection="column" gap={1}>
+                {image(floor(now, list, sizes.floor), 'A empresa: quem trabalha agora')}
+                {image(flow(now, list, sizes.flow), 'Fluxo das tarefas da fase atual')}
               </Box>
-              <Text>{memory[noteKey(task)] ?? 'Sem memória ainda.'}</Text>
+              {column}
             </Box>
-          )}
+          </Box>
+        )
+      }
+
+      return (
+        <Box flexDirection="column" gap={1}>
+          {placement !== 'full' && <Button key="full" label="Tela cheia" onPress={() => $.ui.open(FULL)} />}
+          {top}
+          {image(floor(now, list, sizes.floor, true), 'Quem está trabalhando agora')}
+          {column}
         </Box>
+      )
+    }
+
+    const phase = currentPhase(now, list) ?? now.phases.at(-1)!
+    const running = list.filter(a => a.status === 'running')
+    const kept = tasks.filter(t => memory[noteKey(t)] !== undefined).slice(-3)
+
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Text bold>
+          Fase {now.phases.indexOf(phase) + 1} de {now.phases.length} · {phase.name} · empresa {company.active === 'off' ? 'desligada' : 'ligada'}
+        </Text>
+        <Box flexDirection="column">
+          <Text bold>Agentes ({running.length} em execução)</Text>
+          {[...list].reverse().slice(0, 10).map(a => (
+            <Text dimColor={a.status === 'done'}>
+              {MARK[a.status]} T{a.task} {a.role ? ROLES[a.role].title : 'agente'} · {a.model} · {a.calls} ações · {a.activity}
+            </Text>
+          ))}
+        </Box>
+        <Box flexDirection="column">
+          <Text bold>
+            Tarefas ({tasks.filter(t => statusOf(t, list, tasks) === 'done').length}/{tasks.length})
+          </Text>
+          {tasks.map(t => {
+            const status = statusOf(t, list, tasks)
+
+            return (
+              <Text dimColor={status === 'pending'}>
+                {status === 'pending' ? '○' : MARK[status]} T{t.n} {t.name}
+              </Text>
+            )
+          })}
+        </Box>
+        {kept.map(t => (
+          <Text dimColor>
+            T{t.n}: {memory[noteKey(t)]!.slice(0, 200)}
+          </Text>
+        ))}
       </Box>
     )
   })

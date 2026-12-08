@@ -59,7 +59,6 @@ declare module 'claude-code' {
     'second-brain': {
       agents: Shaped<Run[]>
       notes: Shaped<Record<string, string>>
-      picked: string
       plan: Shaped<Plan>
       mode: Mode
       release: Release

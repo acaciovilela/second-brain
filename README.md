@@ -33,6 +33,5 @@ Em qualquer projeto, peça "registre o plano no segundo cérebro". Isso grava `.
 - `hooks/gates.ts`, `hooks/command.ts`: pausas e `/core-brain`
 - `hooks/plan.ts`: leitura do plano e status das tarefas
 - `hooks/records.ts`: histórico por projeto e indicadores
-- `hooks/graph.ts`: desenho principal
-- `hooks/panel.ts`: coluna lateral
+- `hooks/draw/`: o dashboard (topo, empresa, fluxo, coluna lateral e tamanhos)
 - `hooks/register.tsx`: eventos
