@@ -1,0 +1,374 @@
+<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Dashboard aprovado</title><style>html,body{margin:0;height:100%;overflow:hidden;background:#070b18}#d{width:100vw;height:100vh}</style></head><body><div id="d" role="img" aria-label="Dashboard do segundo cérebro"></div><script>const G = (() => {                                             
+
+/** Per project: each folder a session runs in keeps its own plan. */
+const PLAN_FILE = '.claude/second-brain.json'
+const LIMIT = 24
+
+const str = (value         , fallback = '') => (typeof value === 'string' ? value : fallback)
+
+/** The file is written by hand or by a model: keep only what can be drawn. */
+const readPlan = (source        )         => {
+  let raw         
+  try {
+    raw = JSON.parse(source)
+  } catch {
+    return []
+  }
+  const list = (raw                              )?.tasks
+  if (!Array.isArray(list)) return []
+  const tasks = new Map              ()
+  for (const one of list) {
+    const n = (one                        )?.n
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || !str(one.name)) continue
+    tasks.set(n, {
+      n,
+      name: str(one.name).slice(0, 40),
+      area: str(one.area, 'tarefas').slice(0, 40) || 'tarefas',
+      deps: Array.isArray(one.deps) ? one.deps.filter((d         ) => typeof d === 'number') : [],
+      makes: str(one.makes).slice(0, 80),
+      hint: str(one.hint),
+      ...(str(one.commit) ? { commit: str(one.commit) } : {}),
+    })
+  }
+  const kept = [...tasks.values()].slice(0, LIMIT)
+
+  return kept.map(task => ({ ...task, deps: task.deps.filter(d => d !== task.n && kept.some(t => t.n === d)) }))
+}
+
+/** "T3 loop" implements, "R3 …" reviews, "F3 …" fixes. */
+const parse = (description        , tasks        ) => {
+  const found = /^([TRF])(\d+)\b/.exec(description)
+  if (!found) return undefined
+  const task = tasks.find(one => one.n === Number(found[2]))
+
+  return task && { kind: found[1]                 , task }
+}
+
+const keyOf = (task      ) => `${task.n}:${task.name}:${task.hint}`
+
+/** The agents that worked on this task, not on an earlier plan's task with the same number. */
+const agentsOf = (task      , agents         ) => agents.filter(a => a.key === keyOf(task))
+
+const statusOf = (task      , agents         ) => {
+  const mine = agentsOf(task, agents)
+  if (mine.some(a => a.status === 'running')) return 'running'
+  if (task.commit) return 'done'
+  const last = mine.filter(a => a.kind !== 'R').at(-1)
+
+  return last ? last.status : 'pending'
+}
+;                                             
+
+
+const W = 760
+                                                       
+const NEON                         = { pending: '#4b5a7a', running: '#ffcf33', done: '#2dfcae', failed: '#ff3d6e' }
+const STATE                         = { pending: 'na fila', running: 'em execução', done: 'entregue', failed: 'falhou' }
+const MODEL_COLOR                         = { haiku: '#22f0ff', sonnet: '#5b8cff', opus: '#d15bff' }
+
+const ACCENTS = ['#22f0ff', '#ff4fd8', '#a6ff4d', '#ffcf33', '#5b8cff']
+const COLUMNS = 4
+const ROW = 150
+
+                                                   
+
+/** One zone per area, stacked under the command row, four pods to a line. */
+const layout = (tasks        ) => {
+  const pods = new Map             ()
+  const zones                                                          = []
+  let top = 244
+  ;[...new Set(tasks.map(t => t.area))].forEach((name, i) => {
+    const mine = tasks.filter(t => t.area === name)
+    const color = ACCENTS[i % ACCENTS.length] 
+    mine.forEach((task, k) => pods.set(task.n, { x: 107 + (k % COLUMNS) * 182, y: top + 90 + Math.floor(k / COLUMNS) * ROW, accent: color }))
+    const h = 34 + Math.ceil(mine.length / COLUMNS) * ROW
+    zones.push({ name, y: top, h, color })
+    top += h + 14
+  })
+
+  return { pods, zones, height: Math.max(244, top) }
+}
+
+const heightOf = (tasks        ) => layout(tasks).height
+
+const esc = (value        ) => value.replace(/[<>&"]/g, ' ')
+
+const text = (x        , y        , value        , size        , fill        , extra = '') =>
+  `<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" text-anchor="middle" ${extra}>${esc(value)}</text>`
+
+const anim = (attribute        , values        , dur        , begin = 0) =>
+  `<animate attributeName="${attribute}" values="${values}" dur="${dur}s" begin="${begin}s" repeatCount="indefinite"/>`
+
+const move = (type        , values        , dur        , begin = 0) =>
+  `<animateTransform attributeName="transform" type="${type}" values="${values}" dur="${dur}s" begin="${begin}s" repeatCount="indefinite"/>`
+
+/** One icon per kind of work, drawn around (0,0) and animated only while it runs. */
+const ICONS                                                       = {
+  // Booking: calendar whose slots get taken one by one.
+  1: (c, live) => {
+    const slots = [0, 1, 2, 3, 4, 5]
+      .map(i => `<rect x="${-15 + (i % 3) * 11}" y="${-4 + Math.floor(i / 3) * 10}" width="8" height="7" rx="1.5" fill="${c}" opacity="0.25">${live ? anim('opacity', '0.15;1;0.15', 1.8, i * 0.3) : ''}</rect>`)
+      .join('')
+
+    return `<rect x="-20" y="-15" width="40" height="34" rx="5" fill="none" stroke="${c}" stroke-width="2"/><path d="M-20 -8H20M-10 -20v9M10 -20v9" stroke="${c}" stroke-width="2"/>${slots}`
+  },
+  // Proposals: a card waiting for the confirmation tick.
+  2: (c, live) =>
+    `<rect x="-17" y="-18" width="34" height="38" rx="5" fill="none" stroke="${c}" stroke-width="2"/><path d="M-10 -9h20M-10 -2h13" stroke="${c}" stroke-width="2" opacity="0.7"/><path d="M-9 10l6 6 12-13" fill="none" stroke="${c}" stroke-width="3" stroke-dasharray="28">${live ? anim('stroke-dashoffset', '28;0;0;28', 2) : ''}</path>`,
+  // Tools: two meshed gears.
+  3: (c, live) => {
+    const gear = (x        , y        , r        , dir        ) =>
+      `<g transform="translate(${x} ${y})"><g><circle r="${r}" fill="none" stroke="${c}" stroke-width="5" stroke-dasharray="${(r * Math.PI) / 8} ${(r * Math.PI) / 8}"/><circle r="${r - 4}" fill="none" stroke="${c}" stroke-width="2"/>${live ? move('rotate', `0;${360 * dir}`, r / 3.5) : ''}</g></g>`
+
+    return gear(-7, -3, 13, 1) + gear(13, 10, 9, -1)
+  },
+  // App card: a phone receiving a card from below.
+  4: (c, live) =>
+    `<rect x="-13" y="-22" width="26" height="44" rx="6" fill="none" stroke="${c}" stroke-width="2"/><path d="M-4 -18h8M-5 17h10" stroke="${c}" stroke-width="2"/><g>${live ? move('translate', '0 14;0 0;0 0;0 14', 2.4) : ''}<rect x="-9" y="-8" width="18" height="15" rx="3" fill="${c}" opacity="0.35"/><path d="M-5 -3h10M-5 2h6" stroke="${c}" stroke-width="1.8"/></g>`,
+  // Review: a lens sweeping over lines of code.
+  5: (c, live) =>
+    `<path d="M-19 -14h24M-19 -6h34M-19 2h20M-19 10h30" stroke="${c}" stroke-width="2" opacity="0.45"/><g>${live ? move('translate', '-8 -8;12 -2;-4 8;-8 -8', 3.2) : ''}<circle r="10" fill="#0b1020" fill-opacity="0.6" stroke="${c}" stroke-width="2.5"/><path d="M7 7l9 9" stroke="${c}" stroke-width="4" stroke-linecap="round"/></g>`,
+}
+
+/** The icon follows the area's wording; anything else gets the card. */
+const icon = (area        , color        , live         ) => {
+  const kind = /back|api|tool|infra|dados/i.test(area) ? 3 : /front|app|tela|ui|mobile/i.test(area) ? 4 : /qual|review|revis|test/i.test(area) ? 5 : /plan|agenda|doc/i.test(area) ? 1 : 2
+
+  return ICONS[kind] (color, live)
+}
+
+/** The agent: a small droid whose visor carries the model colour. */
+const droid = (x        , y        , color        , live         ) =>
+  `<g transform="translate(${x} ${y})"><g>${live ? move('translate', '0 0;0 -4;0 0', 1.2) : move('translate', '0 0;0 -1.5;0 0', 4)}<path d="M0 -15v-6" stroke="${color}" stroke-width="1.5"/><circle cy="-23" r="2.5" fill="${color}">${live ? anim('opacity', '1;0.2;1', 0.6) : ''}</circle><rect x="-13" y="-15" width="26" height="20" rx="8" fill="#161d33" stroke="${color}" stroke-width="1.8"/><rect x="-8" y="-9" width="16" height="6" rx="3" fill="${color}" filter="url(#glow)">${live ? anim('width', '16;6;16', 1.4) : ''}</rect><path d="M-9 9h18l3 9h-24z" fill="#161d33" stroke="${color}" stroke-width="1.8"/></g></g>`
+
+const zone = (x        , y        , w        , h        , name        , c        ) =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" fill="${c}" fill-opacity="0.05" stroke="${c}" stroke-opacity="0.35"/><path d="M${x} ${y + 28}V${y + 14}Q${x} ${y} ${x + 14} ${y}H${x + 28}M${x + w - 28} ${y + h}H${x + w - 14}Q${x + w} ${y + h} ${x + w} ${y + h - 14}V${y + h - 28}" fill="none" stroke="${c}" stroke-width="2.5" filter="url(#glow)"/><text x="${x + 16}" y="${y + 22}" font-size="12" font-weight="600" fill="${c}">${esc(name)}</text>`
+
+const conduit = (a     , b     ) => {
+  // Same line: dip under both pods. Otherwise leave one edge and enter the facing one.
+  if (a.y === b.y) return `M${a.x + 26} ${a.y + 34}C${a.x + 26} ${a.y + 98} ${b.x - 26} ${b.y + 98} ${b.x - 26} ${b.y + 34}`
+  const from = b.y > a.y ? a.y + 34 : a.y - 56
+  const to = b.y > a.y ? b.y - 56 : b.y + 34
+  const middle = (from + to) / 2
+
+  return `M${a.x} ${from}C${a.x} ${middle} ${b.x} ${middle} ${b.x} ${to}`
+}
+
+const graph = (tasks        , agents         , notes = 0) => {
+  const { pods: spots, zones: areas, height: H } = layout(tasks)
+  const links = tasks.flatMap(task =>
+    task.deps.map(dep => {
+      const source = tasks.find(t => t.n === dep) 
+      const path = conduit(spots.get(dep) , spots.get(task.n) )
+      const live = statusOf(task, agents) === 'running'
+      const fed = statusOf(source, agents) === 'done'
+      const color = live ? NEON.running : fed ? NEON.done : '#2a3556'
+      // Data only travels from work already delivered.
+      const packets = live
+        ? [0, 0.7, 1.4]
+            .map(begin => `<circle r="3.5" fill="#fff" filter="url(#glow)" opacity="0"><set attributeName="opacity" to="1" begin="${begin}s"/><animateMotion path="${path}" dur="2.1s" begin="${begin}s" repeatCount="indefinite"/></circle>`)
+            .join('')
+        : ''
+
+      return `<path d="${path}" fill="none" stroke="${color}" stroke-width="6" opacity="0.14"/><path d="${path}" fill="none" stroke="${color}" stroke-width="1.6"${fed ? '' : ' stroke-dasharray="3 6"'}>${live ? anim('stroke-width', '1.6;3;1.6', 1.4) : ''}</path>${packets}`
+    }),
+  )
+
+  const pods = tasks.map(task => {
+    const { x, y, accent } = spots.get(task.n) 
+    const status = statusOf(task, agents)
+    const live = status === 'running'
+    const mine = agentsOf(task, agents)
+    const worker = mine.filter(a => a.status === 'running').at(-1) ?? mine.at(-1)
+    const model = worker ? (MODEL_COLOR[worker.model] ?? '#9fb0d6') : '#4b5a7a'
+    const color = NEON[status]
+    const scan = live
+      ? `<rect x="${x - 58}" width="116" height="2" fill="${color}" opacity="0.6">${anim('y', `${y - 52};${y + 20};${y - 52}`, 2.6)}</rect>`
+      : ''
+    const progress = live
+      ? `<rect y="${y + 26}" width="32" height="3" rx="1.5" fill="${color}">${anim('x', `${x - 52};${x + 20};${x - 52}`, 1.8)}</rect>`
+      : status === 'pending'
+        ? ''
+        : `<rect x="${x - 52}" y="${y + 26}" width="104" height="3" rx="1.5" fill="${color}"/>`
+    const tag = worker
+      ? `<rect x="${x - 34}" y="${y + 56}" width="68" height="16" rx="8" fill="${model}" fill-opacity="0.18" stroke="${model}"/>${text(x, y + 68, worker.model, 10, model)}`
+      : text(x, y + 68, 'sem agente', 10, '#6c7a9c')
+    const check = status === 'done'
+      ? `<circle cx="${x + 54}" cy="${y - 50}" r="9" fill="#0b1020" stroke="${color}" stroke-width="2"/><path d="M${x + 50} ${y - 50}l3 3 6-6" stroke="${color}" stroke-width="2" fill="none"/>`
+      : status === 'failed'
+        ? `<circle cx="${x + 54}" cy="${y - 50}" r="9" fill="${color}">${anim('opacity', '1;0.3;1', 0.8)}</circle><path d="M${x + 50} ${y - 54}l8 8M${x + 58} ${y - 54}l-8 8" stroke="#0b1020" stroke-width="2"/>`
+        : ''
+
+    return `<g><title>T${task.n} ${esc(task.name)}: ${esc(task.makes)} (${STATE[status]})</title><rect x="${x - 62}" y="${y - 56}" width="124" height="90" rx="12" fill="#0f1630" stroke="${color}" stroke-width="${live ? 2 : 1.2}"${live ? ' filter="url(#glow)"' : ''}/>${scan}<ellipse cx="${x - 22}" cy="${y + 16}" rx="20" ry="4" fill="${accent}" opacity="0.25"/>${worker ? droid(x - 28, y - 6, model, live) : `<circle cx="${x - 28}" cy="${y - 10}" r="14" fill="none" stroke="#4b5a7a" stroke-dasharray="3 4"/>`}<g transform="translate(${x + 24} ${y - 14})" opacity="${status === 'pending' ? 0.45 : 1}">${icon(task.area, color, live)}</g>${progress}${text(x, y + 49, task.name.length > 24 ? `${task.name.slice(0, 23)}…` : task.name, 12, '#eaf0ff', 'font-weight="600"')}${tag}${check}</g>`
+  })
+
+  const done = tasks.filter(t => statusOf(t, agents) === 'done').length
+  const busy = agents.filter(a => a.status === 'running').length
+  const ring = 2 * Math.PI * 34
+
+  // Coordination: the core that hands out work, with one satellite per task.
+  const satellites = tasks.map((task, i) => {
+    const angle = (i / tasks.length) * 2 * Math.PI
+
+    return `<circle cx="${Math.round(48 * Math.cos(angle))}" cy="${Math.round(48 * Math.sin(angle))}" r="3.5" fill="${NEON[statusOf(task, agents)]}"/>`
+  }).join('')
+  const core = `<g><title>Coordenação: distribui e confere as tarefas</title><g transform="translate(101 138)"><circle r="48" fill="none" stroke="#7c5cff" stroke-opacity="0.35" stroke-dasharray="2 6"/><g>${move('rotate', '0;360', busy ? 14 : 40)}${satellites}</g><circle r="34" fill="#0f1630" stroke="#2a3556" stroke-width="5"/><circle r="34" fill="none" stroke="${NEON.done}" stroke-width="5" stroke-dasharray="${(done / (tasks.length || 1)) * ring} ${ring}" transform="rotate(-90)" filter="url(#glow)"/>${text(0, 3, `${done}/${tasks.length}`, 18, '#eaf0ff', 'font-weight="700"')}${text(0, 17, 'prontas', 9, '#8fa0c8')}</g>${text(101, 205, 'Coordenação', 12, '#eaf0ff', 'font-weight="600"')}</g>`
+
+  // Memory vault: server blades that blink for what has been learned.
+  const blades = [0, 1, 2, 3]
+    .map(i => `<rect x="526" y="${330 + i * 24}" width="90" height="18" rx="4" fill="#0f1630" stroke="#7c5cff"/><path d="M552 ${339 + i * 24}h54" stroke="#2a3556" stroke-width="3"/><circle cx="538" cy="${339 + i * 24}" r="3" fill="${i < notes ? '#2dfcae' : '#4b5a7a'}">${i < notes ? anim('opacity', '1;0.3;1', 2, i * 0.4) : ''}</circle>`)
+    .join('')
+  const energy = `<g transform="translate(674 366)"><circle r="26" fill="none" stroke="#7c5cff" stroke-opacity="0.3" stroke-width="2"/><circle r="26" fill="none" stroke="#7c5cff" stroke-width="2.5" stroke-dasharray="30 134">${move('rotate', '0;360', 5)}</circle><path d="M3 -15l-11 18h7l-3 12 11-18h-7z" fill="#ffcf33" filter="url(#glow)">${anim('opacity', '1;0.55;1', 2.5)}</path></g>`
+  const vault = `<g transform="translate(-143 -250)">${blades}${text(571, 446, `${notes} memórias`, 11, '#c3ceea')}${energy}${text(674, 446, 'energia', 11, '#c3ceea')}</g>`
+
+  const legend = Object.entries(MODEL_COLOR)
+    .map(([name, color], i) => `<circle cx="${556 + i * 70}" cy="25" r="5" fill="${color}" filter="url(#glow)"/><text x="${567 + i * 70}" y="29" font-size="11" fill="#c3ceea">${name}</text>`)
+    .join('')
+
+  const defs = `<defs><filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#1a2340" stroke-width="1"/></pattern></defs>`
+
+  const zones = [
+    zone(16, 48, 170, 182, 'Comando', '#7c5cff'),
+    zone(198, 48, 546, 182, 'Cofre de memória', '#7c5cff'),
+    ...areas.map(a => zone(16, a.y, 728, a.h, a.name, a.color)),
+  ].join('')
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="ui-sans-serif,system-ui">${defs}<rect width="${W}" height="${H}" rx="14" fill="#070b18"/><rect width="${W}" height="${H}" rx="14" fill="url(#grid)"/><text x="16" y="30" font-size="14" font-weight="700" fill="#eaf0ff">Escritório · <tspan fill="${busy ? NEON.running : NEON.done}">${busy} em execução</tspan></text>${legend}${zones}${links.join('')}${core}${pods.join('')}${vault}</svg>`
+}
+;return { MODEL_COLOR, NEON, anim, droid, icon, move, zone }})();const { MODEL_COLOR: M, NEON: N, anim, droid, icon, zone } = G;const t = (x        , y        , v        , s = 12, f = '#c3ceea', e = '') => `<text x="${x}" y="${y}" font-size="${s}" fill="${f}" ${e}>${v}</text>`
+const mid = 'text-anchor="middle"', end = 'text-anchor="end"', bold = 'font-weight="700"', semi = 'font-weight="600"'
+const box = (x        , y        , w        , h        , c        , live = false, o = 0.45) =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="12" fill="#0f1630" stroke="${c}" stroke-opacity="${live ? 1 : o}" stroke-width="${live ? 2 : 1.2}"${live ? ' filter="url(#glow)"' : ''}/>`
+const wire = (d        , state                                ) => {
+  const c = state === 'running' ? N.running : state === 'done' ? N.done : '#3a4770'
+  const flow = state === 'running' ? `<path d="${d}" fill="none" stroke="#fff" stroke-opacity="0.55" stroke-width="3" stroke-dasharray="8 14"><animate attributeName="stroke-dashoffset" values="22;0" dur="0.7s" repeatCount="indefinite"/></path>` + [0, 0.45, 0.9].map(b => `<circle r="5" fill="#fff" filter="url(#glow)" opacity="0"><set attributeName="opacity" to="1" begin="${b}s"/><animateMotion path="${d}" dur="1.35s" begin="${b}s" repeatCount="indefinite"/></circle>`).join('') : ''
+  return `<path d="${d}" fill="none" stroke="${c}" stroke-width="7" opacity="0.12"/><path d="${d}" fill="none" stroke="${c}" stroke-width="1.8"${state === 'pending' ? ' stroke-dasharray="3 6"' : ''}/>${flow}`
+}
+                                       
+
+function render(W        , H        ) {
+// Spacing scale: 4 8 12 16 24 32. Outer margin and panel gutters are 16.
+const P = 16
+const SW = Math.round(Math.min(360, Math.max(288, W * 0.24))), SX = W - P - SW, MW = SX - 2 * P
+const SY = 80, FY = 136, FH = Math.round((H - FY - P - P) * 0.64), TY = FY + FH + P, TH = H - P - TY
+let s = ''
+
+// Header: no box, space does the grouping
+const ring = 2 * Math.PI * 22
+s += `<g transform="translate(${P + 26} 42)"><circle r="22" fill="none" stroke="#2a3556" stroke-width="5"/><circle r="22" fill="none" stroke="${N.done}" stroke-width="5" stroke-dasharray="${(5 / 9) * ring} ${ring}" transform="rotate(-90)" filter="url(#glow)"/>${t(0, 5, '5/9', 14, '#eaf0ff', `${mid} ${bold}`)}</g>`
+s += t(P + 64, 38, 'Área do cliente', 18, '#eaf0ff', bold) + t(P + 64, 58, 'fase 2 de 3 · Portal · 12 min', 12, '#8fa0c8')
+const kx = 300, step = Math.min(168, (W - kx - 144) / 4)
+;[['2', 'agentes ativos', N.running], ['184k', 'tokens no projeto', '#eaf0ff'], ['71%', 'haiku e sonnet', M.haiku ], ['1', 'retrabalho', N.failed]].forEach(([v, l, c], i) => {
+  const x = W - 144 - (4 - i) * step
+  s += t(x, 40, v , 22, c , bold) + t(x, 58, l , 11, '#8fa0c8')
+})
+;(['haiku', 'sonnet', 'opus']         ).forEach((m, i) => (s += `<circle cx="${W - P - 88}" cy="${24 + i * 18}" r="4.5" fill="${M[m]}" filter="url(#glow)"/>${t(W - P - 76, 28 + i * 18, `${m} ${[22, 49, 29][i]}%`, 11)}`))
+
+// Stages
+const stages = [['Plano', 'done', '1/1'], ['Desenho', 'done', '3/3'], ['Construção', 'running', '1/2'], ['Verificação', 'running', '0/2'], ['Entrega', 'pending', '0/1']]         
+const gap = 32, sw = (MW - 4 * gap) / 5
+stages.forEach(([name, state, n], i) => {
+  const x = P + i * (sw + gap)
+  if (i) s += wire(`M${x - gap} ${SY + 20}H${x}`, state)
+  s += box(x, SY, sw, 40, N[state], state === 'running')
+  s += t(x + sw / 2, SY + 17, name, 12, '#eaf0ff', `${mid} ${bold}`) + t(x + sw / 2, SY + 32, state === 'pending' ? 'aguardando você' : `${n} tarefas`, 11, state === 'pending' ? '#c9b8ff' : N[state], mid)
+})
+
+// Company: the lead region
+s += zone(P, FY, MW, FH, 'Empresa · quem trabalha agora', '#7c5cff')
+const staff                                                = [
+  ['Planejador', 'sonnet', 'done', 'Quebrar pedido', 'entregou', 'plan'],
+  ['Pesquisador', 'haiku', 'done', 'Mapear código', 'entregou', 'qual'],
+  ['Arquiteto', 'opus', 'done', 'Contrato da API', 'entregou', 'back'],
+  ['Designer', 'sonnet', 'done', 'Telas', 'entregou', 'app'],
+  ['Desenvolvedor', 'sonnet', 'running', 'T6 Faturas', 'trabalhando', 'back'],
+  ['Testador', 'haiku', 'running', 'T7 Testes login', 'trabalhando', 'qual'],
+  ['Revisor', 'sonnet', 'pending', 'aguarda T6', 'na fila: 2', 'qual'],
+  ['Documentador', 'haiku', 'pending', 'aguarda revisão', 'na fila: 1', 'plan'],
+]
+const inner = MW - 2 * 24, room = FH - 40 - 16
+const CW = Math.min(184, Math.max(152, (inner - 3 * 64) / 4)), CG = Math.min(136, (inner - 4 * CW) / 3)
+const CH = Math.min(144, Math.max(112, (room - 64) / 2)), RG = Math.min(104, room - 2 * CH)
+const left = P + (MW - 4 * CW - 3 * CG) / 2, floor = FY + 40 + (room - 2 * CH - RG) / 2
+// The second row runs right to left, so the work snakes through the company.
+const at = (i        ) => ({ x: left + (i < 4 ? i : 7 - i) * (CW + CG), y: floor + (i < 4 ? 0 : CH + RG) })
+const link = (a        , b        , st   ) => {
+  const p = at(a), q = at(b)
+  if (p.y === q.y) return q.x > p.x ? wire(`M${p.x + CW} ${p.y + CH / 2}H${q.x}`, st) : wire(`M${p.x} ${p.y + CH / 2}H${q.x + CW}`, st)
+  const from = p.x + CW / 2, to = q.x + CW / 2 + (a === 2 ? -32 : a === 3 ? 32 : 0)
+  return wire(`M${from} ${p.y + CH}C${from} ${p.y + CH + RG * 0.8} ${to} ${q.y - RG * 0.8} ${to} ${q.y}`, st)
+}
+s += link(0, 1, 'done') + link(1, 2, 'done') + link(2, 3, 'done') + link(2, 4, 'running') + link(3, 4, 'done') + link(4, 5, 'running') + link(5, 6, 'pending') + link(6, 7, 'pending')
+staff.forEach(([role, model, state, task, doing, area], i) => {
+  const { x, y } = at(i), live = state === 'running', c = N[state], m = M[model] 
+  const art = CH - 68, k = Math.min(1.15, Math.max(0.65, art / 60)), cy = y + 28 + art / 2
+  s += box(x, y, CW, CH, c, live)
+  if (live) s += `<rect x="${x + 8}" width="${CW - 16}" height="2" fill="${c}" opacity="0.5">${anim('y', `${y + 8};${y + CH - 44};${y + 8}`, 2.6)}</rect>`
+  s += t(x + 12, y + 20, role, 12, '#eaf0ff', bold)
+  s += `<circle cx="${x + CW - 14}" cy="${y + 16}" r="4" fill="${m}" filter="url(#glow)"/>`
+  s += `<g transform="translate(${x + CW * 0.3} ${cy + 4 * k}) scale(${k})">${droid(0, 0, m, live)}</g>`
+  s += `<g transform="translate(${x + CW * 0.68} ${cy}) scale(${k * 0.9})" opacity="${state === 'pending' ? 0.45 : 1}">${icon(area, c, live)}</g>`
+  s += t(x + CW / 2, y + CH - 28, task, 12, '#eaf0ff', `${mid} ${semi}`) + t(x + CW / 2, y + CH - 12, doing, 11, live ? c : '#8fa0c8', mid)
+})
+
+// Task graph: quieter than the company, nodes without droids
+s += zone(P, TY, MW, TH, 'Fluxo das tarefas · fase 2', '#22f0ff')
+const cols                          = [
+  [['T1 Plano', 'done', 'sonnet']],
+  [['T2 Mapear código', 'done', 'haiku'], ['T3 Contrato API', 'done', 'opus'], ['T4 Telas', 'done', 'sonnet']],
+  [['T5 Login', 'done', 'sonnet'], ['T6 Faturas', 'running', 'sonnet']],
+  [['T7 Testes login', 'running', 'haiku'], ['T8 Revisão', 'pending', 'sonnet']],
+  [['T9 Documentar', 'pending', 'haiku']],
+]
+const TG = MW < 800 ? 16 : Math.min(56, Math.max(24, MW * 0.04)), NW = (MW - 48 - 4 * TG) / 5
+const top = TY + 36, space = TH - 36 - 12, slot = space / 3, NH = Math.min(52, slot - 8)
+const spot = (c        , r        ) => ({ x: P + 24 + c * (NW + TG), y: top + r * slot + (3 - cols[c] .length) * slot / 2 + (slot - NH) / 2 })
+;[[0, 0, 1, 0], [0, 0, 1, 1], [0, 0, 1, 2], [1, 0, 2, 0], [1, 1, 2, 0], [1, 1, 2, 1], [1, 2, 2, 1], [2, 0, 3, 0], [2, 0, 3, 1], [2, 1, 3, 1], [3, 0, 4, 0], [3, 1, 4, 0]].forEach(([a, b, c, d]) => {
+  const p = spot(a , b ), q = spot(c , d ), target = cols[c ] [d ] [1], source = cols[a ] [b ] [1]
+  s += wire(`M${p.x + NW} ${p.y + NH / 2}C${p.x + NW + TG} ${p.y + NH / 2} ${q.x - TG} ${q.y + NH / 2} ${q.x} ${q.y + NH / 2}`, target === 'running' ? 'running' : source === 'done' && target === 'done' ? 'done' : 'pending')
+})
+cols.forEach((col, c) => col.forEach(([name, state, model], r) => {
+  const { x, y } = spot(c, r), live = state === 'running', m = M[model] 
+  s += box(x, y, NW, NH, N[state], live)
+  s += `<circle cx="${x + 12}" cy="${y + NH / 2}" r="4.5" fill="${m}" filter="url(#glow)"/>`
+  if (NH >= 40) s += t(x + 24, y + NH / 2 - 3, name, 12, '#eaf0ff', semi) + t(x + 24, y + NH / 2 + 13, model, 11, m)
+  else s += t(x + 24, y + NH / 2 + 4, name, 11, '#eaf0ff', semi)
+}))
+
+// Side column: one panel, sections separated by space instead of nested cards
+const L = SX + 16, RW = SW - 32, G = H >= 800 ? 32 : 20
+s += zone(SX, SY, SW, H - SY - P, '', '#7c5cff')
+let y = SY + 28
+s += `<circle cx="${L + 4}" cy="${y - 4}" r="4.5" fill="${N.done}" filter="url(#glow)">${anim('opacity', '1;0.4;1', 2)}</circle>` + t(L + 18, y, 'Empresa ligada', 12, '#eaf0ff', semi) + t(L + RW, y, 'sessão · --direto', 11, '#8fa0c8', end)
+y += 32
+const head = (title        , aside        , c        ) => { s += t(L, y, title, 13, '#eaf0ff', bold) + t(L + RW, y, aside, 11, c, end); y += 12 }
+head('Em execução', '2 agentes', N.running)
+;[['Desenvolvedor · T6', 'sonnet', '18 ações · 41k', 'Edit src/faturas.ts', 'skill: frontend-design'], ['Testador · T7', 'haiku', '6 ações · 7k', 'Bash npm test', 'skill: test-driven-development']].forEach(([a, m, b, c, k]) => {
+  s += box(L, y, RW, 78, N.running, true) + `<g transform="translate(${L + 24} ${y + 32}) scale(0.9)">${droid(0, 0, M[m ] , true)}</g>` + t(L + 48, y + 19, a , 12, '#eaf0ff', bold) + t(L + 48, y + 36, `${m} · ${b}`, 11, M[m ] ) + t(L + 48, y + 52, c , 11, '#c3ceea', 'font-family="ui-monospace,monospace"') + t(L + 48, y + 68, k , 11, '#c9b8ff')
+  y += 86
+})
+const item = (dot        , title        , detail        , dim = false) => { y += 12; s += `<circle cx="${L + 4}" cy="${y - 4}" r="4" fill="${dot}"/>${t(L + 18, y, title, 12, dim ? '#8fa0c8' : '#eaf0ff')}${t(L + RW, y, detail, 11, '#8fa0c8', end)}`; y += 10 }
+const section = (title        , aside        , c        ) => { y += G; head(title, aside, c) }
+section('Setor: construção', '1 de 2', N.done)
+item(N.done, 'T5 Login', 'a1f9c2'); item(N.running, 'T6 Faturas', 'após T3, T4')
+section('Próximas', '2 na fila', '#8fa0c8')
+item(N.pending, 'T8 Revisão', 'espera T6', true); item(N.pending, 'T9 Documentar', 'espera T7, T8', true)
+const memories = ['T5: sessão renova no servidor', 'T4: tabela de faturas', 'T3: contrato da API', 'T2: mapa do código']
+const events                             = [['14:32', 'Testador começou T7', N.running], ['14:30', 'Dev entregou T5', N.done], ['14:29', 'Você liberou a verificação', '#a78bff'], ['14:24', 'Arquiteto entregou T3', N.done]]
+const rows = (reserve        , most        ) => Math.max(0, Math.min(most, Math.floor((H - P - 8 - y - G - 12 - reserve) / 22)))
+const ne = rows(G + 12 + 44, 4)
+if (ne) { section('Atividade', 'ao vivo', '#22f0ff'); events.slice(0, ne).forEach(([h, v, c]) => item(c, v, h)) }
+const nm = rows(0, 4)
+if (nm) { section('Cofre de memória', '5 memórias', '#a78bff'); memories.slice(0, nm).forEach(v => item('#7c5cff', v, '')) }
+
+const defs = `<defs><filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#141c36"/></pattern></defs>`
+return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" height="100%" font-family="ui-sans-serif,system-ui">${defs}<rect width="${W}" height="${H}" fill="#070b18"/><rect width="${W}" height="${H}" fill="url(#grid)"/>${s}</svg>`
+}
+
+const paint = () => {
+  const vw = innerWidth, vh = innerHeight
+  // Design pixels: grow on big screens, shrink only under the 1100x680 floor.
+  const k = Math.min(1.5, vw >= 1100 && vh >= 680 ? Math.max(1, Math.min(vw / 1440, vh / 820)) : Math.min(vw / 1100, vh / 680))
+  document.getElementById('d').innerHTML = render(Math.round(vw / k), Math.round(vh / k))
+}
+addEventListener('resize', paint); paint()</script></body></html>
