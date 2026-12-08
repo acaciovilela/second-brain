@@ -59,6 +59,14 @@ test('data only flows while someone is working', async () => {
   for (const { source } of all(plan, idle)) expect(source.includes('animateMotion')).toBe(false)
 })
 
+test('a narrow header keeps the first numbers, not the last', async () => {
+  const drawn = (width: number) => header(plan, metrics(plan, busy, 3), busy, {}, ON, { width, height: 124 }).source
+  expect(drawn(640).includes('agentes ativos')).toBe(true)
+  expect(drawn(640).includes('tokens no projeto')).toBe(true)
+  expect(drawn(640).includes('retrabalho')).toBe(false)
+  expect(drawn(1400).includes('retrabalho')).toBe(true)
+})
+
 test('a locked sector waits for the person', async () => {
   const fresh = readPlan('{"tasks":[{"n":1,"name":"A","role":"desenvolvedor"}]}')!
   const drawn = (release: Record<string, 1>) => header(fresh, metrics(fresh, [], 0), [], release, ON, { width: 1400, height: 124 }).source

@@ -25,21 +25,22 @@ export const header = (plan: Plan, m: Metrics, runs: Run[], release: Release, mo
   const phase = plan.phases.find(p => p.n === m.phase)
   const ring = 2 * Math.PI * 22
   let s = `<g transform="translate(42 34)"><circle r="22" fill="none" stroke="#2a3556" stroke-width="5"/><circle r="22" fill="none" stroke="${NEON.done}" stroke-width="5" stroke-dasharray="${(m.done / (m.total || 1)) * ring} ${ring}" transform="rotate(-90)" filter="url(#glow)"/>${t(0, 5, `${m.done}/${m.total}`, 13, INK, `${MID} ${BOLD}`)}</g>`
-  s += t(80, 30, clip(plan.project || 'Projeto', 24), 18, INK, BOLD)
-  s += t(80, 50, clip(`fase ${plan.phases.findIndex(p => p.n === m.phase) + 1} de ${m.phases}${phase ? ` · ${phase.name}` : ''} · ${m.minutes} min`, 40), 12, MUTED)
-
   const kpis: [string, string, string][] = [
     [String(m.active), 'agentes ativos', m.active ? NEON.running : INK],
     [count(m.tokens), 'tokens no projeto', INK],
     [`${percent(m.byModel.haiku + m.byModel.sonnet, m.tokens)}%`, 'haiku e sonnet', MODEL_COLOR.haiku],
     [String(m.rework), 'retrabalho', m.rework ? NEON.failed : INK],
   ]
-  const step = Math.min(168, Math.max(104, (W - 320 - 160) / 4))
-  kpis.forEach(([value, label, color], i) => {
-    const x = W - 160 - (4 - i) * step
-    if (x < 300) return
-    s += t(x, 32, value, 22, color, BOLD) + t(x, 50, label, 11, MUTED)
+  // The model legend sits on the right; the numbers fill what is left, most important first.
+  const right = W - 128
+  const shown = Math.min(kpis.length, Math.max(0, Math.floor((right - 300) / 104)))
+  const step = Math.min(168, (right - 300) / (shown || 1))
+  const left = right - shown * step
+  kpis.slice(0, shown).forEach(([value, label, color], i) => {
+    s += t(left + i * step, 32, value, 22, color, BOLD) + t(left + i * step, 50, label, 11, MUTED)
   })
+  s += t(80, 30, clip(plan.project || 'Projeto', Math.min(24, fits(left - 92, 18))), 18, INK, BOLD)
+  s += t(80, 50, clip(`fase ${plan.phases.findIndex(p => p.n === m.phase) + 1} de ${m.phases}${phase ? ` · ${phase.name}` : ''} · ${m.minutes} min`, Math.min(40, fits(left - 92, 12))), 12, MUTED)
   const models = (['haiku', 'sonnet', 'opus', 'fable'] as const).filter(name => name !== 'fable' || m.byModel.fable)
   models.forEach((name, i) => {
     s += dot(W - 112, 14 + i * 15, MODEL_COLOR[name], 4) + t(W - 100, 18 + i * 15, `${name} ${percent(m.byModel[name], m.tokens)}%`, 11)
