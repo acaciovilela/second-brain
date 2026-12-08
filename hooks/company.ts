@@ -24,7 +24,7 @@ export const ROLES: Record<Role, Info> = {
 const LADDER: Model[] = ['haiku', 'sonnet', 'opus']
 
 /** The cheapest model for the task; each failure climbs one step, never past the role's ceiling. */
-export const modelFor = (o: { role: Role; level: Level; failures: number; max: boolean; fableRefused: boolean }) => {
+export const modelFor = (o: { role: Role; level: Level; failures: number; max: boolean; fableRefused: boolean }): { model: Model; reason: string } | { stop: string } => {
   const info = ROLES[o.role]
   const ceiling = info.models.dificil
   // With --max, roles that reach opus get one more step. A refused fable is retried once on opus.

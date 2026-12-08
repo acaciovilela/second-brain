@@ -97,9 +97,12 @@ export const statusOf = (task: Task, runs: Run[], tasks: Task[]) => {
   return own ? own.status : 'pending'
 }
 
-/** What makes the next attempt climb a model. A refused fable run is not the work failing. */
+/** A fable run that failed before doing anything: the account said no, the work did not fail. */
+export const isRefused = (run: Run) => run.status === 'failed' && run.model === 'fable' && run.calls === 0
+
+/** What makes the next attempt climb a model. */
 export const failuresOf = (task: Task, runs: Run[], tasks: Task[]) =>
-  agentsOf(task, runs).filter(a => a.status === 'failed' && !a.model.includes('fable')).length +
+  agentsOf(task, runs).filter(a => a.status === 'failed' && !isRefused(a)).length +
   verdictsOn(task, runs, tasks).filter(a => a.verdict === 'reprovado').length
 
 export const currentPhase = (plan: Plan, runs: Run[]) =>

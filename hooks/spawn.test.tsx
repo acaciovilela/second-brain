@@ -1,0 +1,106 @@
+import { expect, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
+
+const PLAN = JSON.stringify({
+  phases: [{ n: 1, name: 'Login' }],
+  tasks: [
+    { n: 1, name: 'API', role: 'desenvolvedor', hint: 'api', skills: ['tdd'] },
+    { n: 2, name: 'Revisão', role: 'revisor', deps: [1], hint: 'review' },
+  ],
+})
+
+type On = Parameters<TestBody>[1]
+type Seen = { model?: string; prompt: string }
+
+const session = (on: On) => {
+  const spawned: Seen[] = []
+  const calls = { list: 0 }
+  on('session.cwd', () => ({ value: '/p' }))
+  on('fs.read', () => ({ value: PLAN }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('store.set', () => ({ value: undefined }))
+  on('agent.list', () => {
+    calls.list += 1
+
+    return { value: [] }
+  })
+  on('agent.register', (_, e) => ({ value: { agent: `second-brain:${e.name}` } }))
+  on('agent.spawn', (_, e) => {
+    spawned.push({ model: e.model, prompt: e.prompt })
+
+    return { model: e.model ?? 'x', agentId: `a${spawned.length}` }
+  })
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('tool.call', () => ({ result: 'ok' }) as never)
+
+  return { spawned, calls }
+}
+
+const spawn = (role: string, description: string, extra = {}) =>
+  ({ subagentType: `second-brain:${role}`, description, prompt: 'faça', ...extra }) as never
+const command = (args: string) => ({ command: 'core-brain', args }) as never
+const finish = (agentId: string, answer: string, reason = 'answer') => ({ agentId, reason, answer, durationMs: 1000 }) as never
+
+test('off, a company agent passes untouched', async ($, on) => {
+  const { spawned } = session(on)
+  await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
+  expect(spawned).toEqual([{ model: undefined, prompt: 'faça' }])
+})
+
+test('on, a sector waits for its release, then runs on the chosen model with the task skills', async ($, on) => {
+  const { spawned } = session(on)
+  await $.command.run(command('init'))
+
+  expect((await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))).deny).toContain('Construção')
+  expect((await $.agent.spawn(spawn('desenvolvedor', 'T1 api', { resume: { agentId: 'z' } }))).deny).toContain('Construção')
+  expect(spawned).toEqual([])
+
+  await $.command.run(command('segue'))
+  await $.agent.spawn(spawn('desenvolvedor', 'T1 api', { model: 'opus' }))
+  expect(spawned[0]?.model).toBe('sonnet')
+  expect(spawned[0]?.prompt).toContain('tdd')
+
+  await $.agent.spawn({ subagentType: 'Explore', description: 'procurar', prompt: 'x' } as never)
+  expect(spawned[1]).toEqual({ model: undefined, prompt: 'x' })
+})
+
+test('a rejection climbs one model, and failing at the ceiling stops', async ($, on) => {
+  const { spawned } = session(on)
+  await $.command.run(command('init'))
+  await $.command.run(command('segue'))
+  await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
+  await $.turn.complete(finish('a1', 'feito'))
+  await $.command.run(command('segue'))
+  await $.agent.spawn(spawn('revisor', 'T2 review'))
+  await $.turn.complete(finish('a2', 'falta validar\nVEREDITO: reprovado'))
+
+  await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
+  expect(spawned[2]?.model).toBe('opus')
+  await $.turn.complete(finish('a3', '', 'error'))
+  expect((await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))).deny).toContain('modelo mais alto')
+})
+
+test('a fable the account refuses is retried on opus', async ($, on) => {
+  const { spawned } = session(on)
+  await $.command.run(command('init --max'))
+  await $.command.run(command('segue'))
+  for (const id of ['a1', 'a2']) {
+    await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
+    await $.turn.complete(finish(id, '', 'error'))
+  }
+  await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
+  expect(spawned[2]?.model).toBe('fable')
+  await $.turn.complete(finish('a3', '', 'error'))
+  await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
+  expect(spawned[3]?.model).toBe('opus')
+})
+
+test('an agent outside the plan is looked up only once', async ($, on) => {
+  const { calls } = session(on)
+  await $.command.run(command('init'))
+  await $.command.run(command('segue'))
+  const before = calls.list
+  for (let i = 0; i < 3; i++) await $.tool.call({ tool: 'Read', file_path: '/a', agentId: 'fora' } as never)
+  expect(calls.list - before).toBe(1)
+})
