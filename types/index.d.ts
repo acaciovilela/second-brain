@@ -50,6 +50,10 @@ export type Run = {
   skills: string[]
 }
 
+export type Entry = { at: number; kind: 'start' | 'done' | 'fail' | 'info'; text: string }
+/** What is kept per project folder, across sessions. */
+export type Saved = { project: string; runs: Run[]; activity: Entry[]; notes: Record<string, string>; release: Release }
+
 declare module 'claude-code' {
   interface PluginState {
     'second-brain': {
@@ -59,6 +63,7 @@ declare module 'claude-code' {
       plan: Shaped<Plan>
       mode: Mode
       release: Release
+      activity: Entry[]
     }
   }
 }

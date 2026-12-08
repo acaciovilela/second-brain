@@ -1,13 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Mode, Role, Run } from '../types'
+import type { Entry, Mode, Role, Run, Saved } from '../types'
 import { USAGE, parseCommand } from './command'
 import { ROLES, modelFor, parseVerdict } from './company'
 import { advance, allowed, isRelease, phaseKey } from './gates'
 import { W, graph, heightOf } from './graph'
 import { PANEL_W, noteKey, panel } from './panel'
 import { EMPTY_PLAN, PLAN_FILE, currentPhase, failuresOf, isRefused, isVerifier, keyOf, parse, readPlan, statusOf } from './plan'
+import { merge } from './records'
 import { agentSpec, coordination } from './roles'
 
 const PANE = 'second-brain'
@@ -21,6 +22,7 @@ const plan = atom({ plugin: 'second-brain', key: 'plan' } as const, EMPTY_PLAN, 
 const OFF: Mode = { active: 'off', max: false, direct: false }
 const mode = atom({ plugin: 'second-brain', key: 'mode' } as const, OFF)
 const release = atom({ plugin: 'second-brain', key: 'release' } as const, {})
+const activity = atom({ plugin: 'second-brain', key: 'activity' } as const, [] as Entry[])
 /** Handles of the agent types registered now. A reload drops both, so `session.start` hires again. */
 let staff: { dispose?: () => unknown }[] = []
 /** Agents already looked up and found to be none of the plan's. */
@@ -29,9 +31,59 @@ const strangers = new Set<string>()
 const PERSON = ['composer', 'sdk', 'bridge']
 
 const DOCK = { id: PANE, title: 'Segundo cérebro', columns: 120 } as const
-const EMPTY = `Sem tarefas neste projeto. Peça ao Claude: "registre o plano no segundo cérebro" (grava ${PLAN_FILE}).`
+const EMPTY = `Sem tarefas neste projeto. Use /core-brain <pedido> ou peça "registre o plano no segundo cérebro" (grava ${PLAN_FILE}).`
 
-const notesKey = async ($: EngineInterface) => `notes:${await $.session.cwd()}`
+const companyKey = async ($: EngineInterface) => `company:${await $.session.cwd()}`
+
+/** Keeps this project's history. A store that fails must not stop the gate or the work. */
+const save = async ($: EngineInterface) => {
+  try {
+    const { project, tasks } = await read($, plan)
+    if (!tasks.length) return
+    const key = await companyKey($)
+    const keys = new Set(tasks.map(keyOf))
+    const merged = merge((await $.store.get(key)) as Saved | undefined, {
+      project,
+      runs: (await read($, agents)).filter(a => keys.has(a.key)),
+      activity: await read($, activity),
+      notes: await read($, notes),
+      release: await read($, release),
+    })
+    const names = new Set(tasks.map(noteKey))
+    await $.store.set(key, { ...merged, notes: Object.fromEntries(Object.entries(merged.notes).filter(([name]) => names.has(name))) })
+  } catch {
+    await $.ui.log('second-brain: o histórico do projeto não foi salvo')
+  }
+}
+
+/** Brings back what earlier sessions left in this project. */
+const restore = async ($: EngineInterface) => {
+  try {
+    const { project } = await read($, plan)
+    const stored = (await $.store.get(await companyKey($))) as Saved | undefined
+    if (!stored) {
+      // Memory kept before the company existed.
+      const old = await $.store.get(`notes:${await $.session.cwd()}`)
+      if (old && typeof old === 'object') await update($, notes, now => ({ ...(old as Record<string, string>), ...now }))
+
+      return
+    }
+    if (stored.project !== project) return
+    // Whatever was running ended with its session.
+    const runs = stored.runs.map(r => (r.status === 'running' ? { ...r, status: 'failed' as const, activity: 'interrompida' } : r))
+    await update($, agents, list => [...runs.filter(r => !list.some(a => a.id === r.id)), ...list])
+    await update($, notes, now => ({ ...stored.notes, ...now }))
+    await update($, release, now => ({ ...stored.release, ...now }))
+    await update($, activity, now => [...stored.activity, ...now])
+  } catch {
+    await $.ui.log('second-brain: o histórico do projeto não foi lido')
+  }
+}
+
+const record = async ($: EngineInterface, kind: Entry['kind'], text: string) => {
+  await update($, activity, list => [...list, { at: Date.now(), kind, text }].slice(-100))
+  await save($)
+}
 
 /** Re-reads the project's plan. A missing file is an empty plan; the pane opens when one first appears. */
 const load = async ($: EngineInterface) => {
@@ -44,7 +96,15 @@ const load = async ($: EngineInterface) => {
     // No plan here.
   }
   if (JSON.stringify(before) !== JSON.stringify(next)) await update($, plan, () => next)
-  if (!before.tasks.length && next.tasks.length) void $.ui.open(DOCK)
+  if (before.tasks.length && next.tasks.length && before.project !== next.project) {
+    // A new project does not inherit releases or history.
+    await update($, release, () => ({}))
+    await update($, activity, () => [])
+  }
+  if (!before.tasks.length && next.tasks.length) {
+    await restore($)
+    void $.ui.open(DOCK)
+  }
 
   return next
 }
@@ -71,6 +131,7 @@ const releaseNext = async ($: EngineInterface) => {
   const phase = await phaseNow($)
   if (!phase) return 'Não há plano para liberar.'
   await update($, release, now => advance(now, phase))
+  await record($, 'info', `Fase ${phase.n}: pausa liberada`)
 
   return `Fase ${phase.n} (${phase.name}): próxima pausa liberada.`
 }
@@ -149,11 +210,6 @@ export const register: Register = on => {
       staff = []
       await hire($)
     }
-    // Memory outlives the session: what earlier agents learned in this project comes back.
-    const kept = await $.store.get(await notesKey($))
-    if (kept && typeof kept === 'object') {
-      await update($, notes, now => ({ ...(kept as Record<string, string>), ...now }))
-    }
     await load($)
     await adopt($)
 
@@ -224,6 +280,7 @@ export const register: Register = on => {
       const role = company ?? task.role
       const agent: Run = { id, task: task.n, key: keyOf(task), phase: task.phase, ...(role ? { role } : {}), model, reason: chosen?.reason ?? '', status: 'running', activity: 'iniciando', calls: 0, tokens: 0, seconds: 0, startedAt: Date.now(), skills: task.skills }
       await update($, agents, list => [...list.filter(a => a.id !== id), agent])
+      await record($, 'start', `T${task.n} ${role ? ROLES[role].title : 'agente'} começou (${model})`)
     }
 
     return started
@@ -261,19 +318,20 @@ export const register: Register = on => {
       const spent = (e.usage?.input_tokens ?? 0) + (e.usage?.output_tokens ?? 0)
       // Only company runs owe a verdict.
       const verdict = status === 'done' && mine.reason && isVerifier(mine.role) ? { verdict: parseVerdict(e.answer) } : {}
-      const refused = status === 'failed' && isRefused({ ...mine, status })
-      const activity = refused ? 'a conta recusou fable; a próxima tentativa usa opus' : e.reason
-      if (refused) await $.ui.toast(`Segundo cérebro: ${activity}.`)
+      const refused = status === 'failed' && isRefused({ ...mine, status, endedAt: Date.now() })
+      const note = refused ? 'a conta recusou fable; a próxima tentativa usa opus' : e.reason
+      if (refused) await $.ui.toast(`Segundo cérebro: ${note}.`)
       await update($, agents, list =>
-        list.map(a => (a.id === id ? { ...a, ...verdict, status, activity, tokens: a.tokens + spent, seconds: a.seconds + Math.round(e.durationMs / 1000) } : a)),
+        list.map(a => (a.id === id ? { ...a, ...verdict, status, activity: note, endedAt: Date.now(), tokens: a.tokens + spent, seconds: a.seconds + Math.round(e.durationMs / 1000) } : a)),
       )
       if (status === 'done' && !isVerifier(mine.role)) {
         const task = (await read($, plan)).tasks.find(t => keyOf(t) === mine.key)
         if (task) {
           await update($, notes, now => ({ ...now, [noteKey(task)]: e.answer.slice(0, 900) }))
-          await $.store.set(await notesKey($), await read($, notes))
         }
       }
+      const outcome = 'verdict' in verdict ? verdict.verdict : status === 'done' ? 'entregue' : 'falhou'
+      await record($, status === 'done' ? 'done' : 'fail', `T${mine.task} ${mine.role ? ROLES[mine.role].title : 'agente'}: ${refused ? note : outcome}`)
     }
 
     // A one-request company leaves when its plan is delivered and nobody is still working.
