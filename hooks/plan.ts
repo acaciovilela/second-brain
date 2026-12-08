@@ -69,6 +69,8 @@ export const parse = (description: string, tasks: Task[]) => {
 }
 
 export const keyOf = (task: Task) => `${task.n}:${task.name}:${task.hint}`
+/** Numbers repeat between plans, so memory is kept under number and name. */
+export const noteKey = (task: Task) => `${task.n}:${task.name}`
 
 /** The runs that worked on this task, not on an earlier plan's task with the same number. */
 export const agentsOf = (task: Task, runs: Run[]) => runs.filter(a => a.key === keyOf(task))

@@ -1,11 +1,9 @@
 import type { Run, Task } from '../types'
 import { ROLES } from './company'
 import { MODEL_COLOR, NEON, STATE, esc, icon } from './graph'
-import { statusOf } from './plan'
+import { noteKey, statusOf } from './plan'
 
 export const PANEL_W = 420
-/** Numbers repeat between plans, so memory is kept under number and name. */
-export const noteKey = (task: Task) => `${task.n}:${task.name}`
 const AGENT = { running: 'running', done: 'done', failed: 'failed' } as const
 
 const label = (x: number, y: number, value: string, size: number, fill: string, extra = '') =>
