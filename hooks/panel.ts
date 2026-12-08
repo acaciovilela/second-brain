@@ -1,6 +1,6 @@
 import type { Agent, Task } from '../types'
 import { MODEL_COLOR, NEON, STATE, esc, icon } from './graph'
-import { statusOf } from './plan'
+import { keyOf, statusOf } from './plan'
 
 export const PANEL_W = 420
 /** Numbers repeat between plans, so memory is kept under number and name. */
@@ -79,7 +79,7 @@ export const panel = (tasks: Task[], agents: Agent[], picked: number, notes: Rec
     const spent = isLive ? 'em andamento' : `${Math.round(agent.tokens / 1000)}k tokens · ${agent.seconds}s`
     const pulse = isLive ? '<animate attributeName="r" values="4;6.5;4" dur="1.2s" repeatCount="indefinite"/>' : ''
     parts.push(
-      `${card(y, 46, color, isLive)}<rect x="24" y="${y + 12}" width="28" height="24" rx="9" fill="#161d33" stroke="${model}" stroke-width="1.6"/><rect x="30" y="${y + 20}" width="16" height="6" rx="3" fill="${model}"/><path d="M38 ${y + 12}v-5" stroke="${model}" stroke-width="1.5"/>${label(62, y + 19, `${agent.kind}${agent.task} · ${/qual|revis|review/i.test(tasks.find(t => t.n === agent.task)?.area ?? '') && agent.kind === 'T' ? ROLE.R : ROLE[agent.kind]}`, 12, '#eaf0ff', 'font-weight="600"')}<rect x="164" y="${y + 8}" width="56" height="15" rx="7.5" fill="${model}" fill-opacity="0.18" stroke="${model}" stroke-opacity="0.8"/>${label(192, y + 19, agent.model, 10, model, 'text-anchor="middle"')}<circle cx="390" cy="${y + 16}" r="4" fill="${color}">${pulse}</circle>${label(62, y + 36, spent, 10, '#9fb0d6')}`,
+      `${card(y, 46, color, isLive)}<rect x="24" y="${y + 12}" width="28" height="24" rx="9" fill="#161d33" stroke="${model}" stroke-width="1.6"/><rect x="30" y="${y + 20}" width="16" height="6" rx="3" fill="${model}"/><path d="M38 ${y + 12}v-5" stroke="${model}" stroke-width="1.5"/>${label(62, y + 19, `${agent.kind}${agent.task} · ${/qual|revis|review/i.test(tasks.find(t => keyOf(t) === agent.key)?.area ?? '') && agent.kind === 'T' ? ROLE.R : ROLE[agent.kind]}`, 12, '#eaf0ff', 'font-weight="600"')}<rect x="164" y="${y + 8}" width="56" height="15" rx="7.5" fill="${model}" fill-opacity="0.18" stroke="${model}" stroke-opacity="0.8"/>${label(192, y + 19, agent.model, 10, model, 'text-anchor="middle"')}<circle cx="390" cy="${y + 16}" r="4" fill="${color}">${pulse}</circle>${label(62, y + 36, spent, 10, '#9fb0d6')}`,
     )
     y += 52
   }

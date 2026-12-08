@@ -29,7 +29,7 @@ test('a committed task stays delivered without any agent; a running agent wins',
   const [first, second] = readPlan(PLAN)
   expect(statusOf(first!, [])).toBe('done')
   expect(statusOf(second!, [])).toBe('pending')
-  const busy = { id: 'a', task: 1, kind: 'F', model: 'x', status: 'running', activity: '', calls: 0, tokens: 0, seconds: 0 } as const
+  const busy = { id: 'a', task: 1, key: '1:Consultas:fiscal tools', kind: 'F', model: 'x', status: 'running', activity: '', calls: 0, tokens: 0, seconds: 0 } as const
   expect(statusOf(first!, [busy])).toBe('running')
 })
 
@@ -64,3 +64,26 @@ for (const hasPlan of [true, false]) {
     }
   })
 }
+
+test('a new plan does not inherit agents from the one it replaced', async ($, on) => {
+  const planOf = (name: string, hint: string) => JSON.stringify({ tasks: [{ n: 1, name, hint }] })
+  let source = planOf('Antiga', 'old')
+  on('session.cwd', () => ({ value: '/p' }))
+  on('fs.read', () => ({ value: source }))
+  on('agent.list', () => ({ value: [] }))
+  on('store.set', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('agent.spawn', () => ({ model: 'x', agentId: 'a1' }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+
+  // Only the fields the mod reads.
+  await $.agent.spawn({ description: 'T1 old', prompt: 'x' } as never)
+  source = planOf('Nova', 'new')
+  // The old agent finishes after the plan was replaced.
+  await $.turn.complete({ agentId: 'a1', reason: 'answer', answer: 'resultado antigo', durationMs: 1000 } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /Tarefas \(/ }))?.text).toBe('Tarefas (0/1)')
+  expect(await ui.find({ type: 'Text', text: /resultado antigo/ })).toBe(undefined)
+  await ui.unmount()
+})

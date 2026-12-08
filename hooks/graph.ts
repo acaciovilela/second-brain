@@ -1,5 +1,5 @@
 import type { Agent, Task } from '../types'
-import { statusOf } from './plan'
+import { agentsOf, statusOf } from './plan'
 
 export const W = 760
 type Status = 'pending' | 'running' | 'done' | 'failed'
@@ -119,7 +119,7 @@ export const graph = (tasks: Task[], agents: Agent[], notes = 0) => {
     const { x, y, accent } = spots.get(task.n)!
     const status = statusOf(task, agents)
     const live = status === 'running'
-    const mine = agents.filter(a => a.task === task.n)
+    const mine = agentsOf(task, agents)
     const worker = mine.filter(a => a.status === 'running').at(-1) ?? mine.at(-1)
     const model = worker ? (MODEL_COLOR[worker.model] ?? '#9fb0d6') : '#4b5a7a'
     const color = NEON[status]

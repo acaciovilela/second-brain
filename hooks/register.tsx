@@ -4,11 +4,11 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Agent, Task } from '../types'
 import { W, graph, heightOf } from './graph'
 import { PANEL_W, noteKey, panel } from './panel'
-import { PLAN_FILE, parse, readPlan, statusOf } from './plan'
+import { PLAN_FILE, keyOf, parse, readPlan, statusOf } from './plan'
 
 const PANE = 'second-brain'
 const FULL = { id: PANE, title: 'Segundo cérebro', placement: 'full', closeOnEscape: true } as const
-const agents = atom({ plugin: 'second-brain', key: 'agents' } as const, [] as Agent[], { shape: 'agents-2' })
+const agents = atom({ plugin: 'second-brain', key: 'agents' } as const, [] as Agent[], { shape: 'agents-3' })
 const notes = atom({ plugin: 'second-brain', key: 'notes' } as const, {} as Record<string, string>, { shape: 'notes-2' })
 const picked = atom({ plugin: 'second-brain', key: 'picked' } as const, '1')
 
@@ -47,7 +47,7 @@ const adopt = async ($: EngineInterface) => {
     if (!hit || known.has(info.id) || !info.description.includes(hit.task.hint)) return []
     const status = info.status === 'completed' || info.status === 'idle' ? 'done' : info.status === 'failed' || info.status === 'killed' ? 'failed' : 'running'
 
-    return [{ id: info.id, task: hit.task.n, kind: hit.kind, model: 'padrão', status, activity: 'em andamento', calls: 0, tokens: 0, seconds: 0 }]
+    return [{ id: info.id, task: hit.task.n, key: keyOf(hit.task), kind: hit.kind, model: 'padrão', status, activity: 'em andamento', calls: 0, tokens: 0, seconds: 0 }]
   })
   if (found.length) await update($, agents, list => [...list, ...found.filter(f => !list.some(a => a.id === f.id))])
 }
@@ -85,7 +85,7 @@ export const register: Register = on => {
     const started = await next(e)
     const id = started.agentId
     if (id !== undefined) {
-      const agent: Agent = { id, task: hit.task.n, kind: hit.kind, model, status: 'running', activity: 'iniciando', calls: 0, tokens: 0, seconds: 0 }
+      const agent: Agent = { id, task: hit.task.n, key: keyOf(hit.task), kind: hit.kind, model, status: 'running', activity: 'iniciando', calls: 0, tokens: 0, seconds: 0 }
       await update($, agents, list => [...list.filter(a => a.id !== id), agent])
     }
 
@@ -118,7 +118,7 @@ export const register: Register = on => {
         list.map(a => (a.id === id ? { ...a, status, activity: e.reason, tokens: a.tokens + spent, seconds: a.seconds + Math.round(e.durationMs / 1000) } : a)),
       )
       if (status === 'done' && mine.kind !== 'R') {
-        const task = (await read($, plan)).find(t => t.n === mine.task)
+        const task = (await read($, plan)).find(t => keyOf(t) === mine.key)
         if (task) {
           await update($, notes, now => ({ ...now, [noteKey(task)]: e.answer.slice(0, 900) }))
           await $.store.set(await notesKey($), await read($, notes))

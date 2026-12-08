@@ -44,8 +44,13 @@ export const parse = (description: string, tasks: Task[]) => {
   return task && { kind: found[1] as Agent['kind'], task }
 }
 
+export const keyOf = (task: Task) => `${task.n}:${task.name}:${task.hint}`
+
+/** The agents that worked on this task, not on an earlier plan's task with the same number. */
+export const agentsOf = (task: Task, agents: Agent[]) => agents.filter(a => a.key === keyOf(task))
+
 export const statusOf = (task: Task, agents: Agent[]) => {
-  const mine = agents.filter(a => a.task === task.n)
+  const mine = agentsOf(task, agents)
   if (mine.some(a => a.status === 'running')) return 'running'
   if (task.commit) return 'done'
   const last = mine.filter(a => a.kind !== 'R').at(-1)

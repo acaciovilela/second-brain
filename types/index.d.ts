@@ -7,6 +7,8 @@ export type Task = { n: number; name: string; area: string; deps: number[]; make
 export type Agent = {
   id: string
   task: number
+  /** Which task of which plan: numbers repeat between plans. */
+  key: string
   kind: 'T' | 'R' | 'F'
   model: string
   status: 'running' | 'done' | 'failed'
