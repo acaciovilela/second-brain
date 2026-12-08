@@ -1,1 +1,1 @@
-{ "name": "second-brain", "version": "0.2.0", "description": "Painel com grafo animado das tarefas e agentes de cada projeto, com memória entre tarefas", "types": "./types/index.d.ts" }
+{ "name": "second-brain", "version": "0.3.0", "description": "Empresa de 8 agentes acionada por /core-brain, com pausas por etapa, modelo mínimo por tarefa e dashboard animado", "types": "./types/index.d.ts" }
