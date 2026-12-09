@@ -13,7 +13,7 @@ const NEEDS: Record<Role, 0 | 1 | 2 | 3> = {
   documentador: 3,
 }
 
-const SECTORS: Record<Sector, string> = {
+export const SECTORS: Record<Sector, string> = {
   plano: 'Plano',
   desenho: 'Desenho',
   construcao: 'Construção',

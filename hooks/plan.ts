@@ -89,16 +89,41 @@ const judged = (run: Run, tasks: Task[]) => {
 const verdictsOn = (task: Task, runs: Run[], tasks: Task[]) =>
   runs.filter(a => a.verdict && judged(a, tasks).includes(task.n)).sort((a, b) => a.startedAt - b.startedAt)
 
+/** Every built task is checked by both before it counts as delivered. */
+export const CHECKS: Role[] = ['testador', 'revisor']
+
+/** Own runs: a verification task's own, or the builds of any other task (its checkers are not its builders). */
+const ownRuns = (task: Task, runs: Run[]) => agentsOf(task, runs).filter(a => isVerifier(task.role) || !isVerifier(a.role))
+
+/** The last finished build of a task: what the checkers' verdicts must be newer than. */
+export const lastBuild = (task: Task, runs: Run[]) => ownRuns(task, runs).filter(a => a.status === 'done').at(-1)
+
+/** Who approved the last build. */
+export const approvals = (task: Task, runs: Run[], tasks: Task[]) => {
+  const built = lastBuild(task, runs)
+
+  return new Set(verdictsOn(task, runs, tasks).filter(a => a.verdict === 'aprovado' && a.role && (!built || a.startedAt > built.startedAt)).map(a => a.role!))
+}
+
 export const statusOf = (task: Task, runs: Run[], tasks: Task[]) => {
   const mine = agentsOf(task, runs)
-  if (mine.some(a => a.status === 'running')) return 'running'
+  const own = ownRuns(task, runs)
+  if (own.some(a => a.status === 'running')) return 'running'
+  // A checker is reading what was built.
+  if (mine.some(a => a.status === 'running')) return 'review'
   const last = verdictsOn(task, runs, tasks).at(-1)
   const rebuilt = last && mine.some(a => !isVerifier(a.role) && a.status === 'done' && a.startedAt > last.startedAt)
   if (last?.verdict === 'reprovado' && !rebuilt) return 'rework'
   if (task.commit) return 'done'
-  const own = mine.filter(a => isVerifier(task.role) || !isVerifier(a.role)).at(-1)
+  const latest = own.at(-1)
+  // Company work is built, then checked; the rest of the runs are the person's own business.
+  if (latest?.status === 'done' && latest.reason && !isVerifier(task.role)) {
+    const approved = approvals(task, runs, tasks)
 
-  return own ? own.status : 'pending'
+    return CHECKS.every(role => approved.has(role)) ? 'done' : 'review'
+  }
+
+  return latest ? latest.status : 'pending'
 }
 
 /** A fable run that failed before doing anything: the account said no, the work did not fail. */
@@ -106,8 +131,13 @@ export const isRefused = (run: Run) => run.status === 'failed' && !run.aborted &
 
 /** What makes the next attempt climb a model. */
 export const failuresOf = (task: Task, runs: Run[], tasks: Task[]) =>
-  agentsOf(task, runs).filter(a => a.status === 'failed' && !a.aborted && a.endedAt !== undefined && !isRefused(a)).length +
+  agentsOf(task, runs).filter(a => a.status === 'failed' && !a.aborted && !a.apiError && a.endedAt !== undefined && !isRefused(a)).length +
   verdictsOn(task, runs, tasks).filter(a => a.verdict === 'reprovado').length
 
-export const currentPhase = (plan: Plan, runs: Run[]) =>
-  plan.phases.find(phase => plan.tasks.some(t => t.phase === phase.n && statusOf(t, runs, plan.tasks) !== 'done'))
+/** Where someone is working; with nobody working, the first phase still open. */
+export const currentPhase = (plan: Plan, runs: Run[]) => {
+  const having = (match: (status: ReturnType<typeof statusOf>) => boolean) =>
+    plan.phases.find(phase => plan.tasks.some(t => t.phase === phase.n && match(statusOf(t, runs, plan.tasks))))
+
+  return having(status => status === 'running') ?? having(status => status !== 'done')
+}

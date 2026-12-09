@@ -25,7 +25,8 @@ export type Task = {
 export type Phase = { n: number; name: string }
 /** How many pauses the user released, per phase (`n:name`). */
 export type Release = Record<string, 0 | 1 | 2 | 3>
-export type Mode = { active: 'off' | 'once' | 'session'; max: boolean; direct: boolean }
+/** `manual`: the company waits for the coordinator to delegate instead of starting the plan's tasks itself. */
+export type Mode = { active: 'off' | 'once' | 'session'; max: boolean; direct: boolean; manual?: boolean }
 export type Plan = { project: string; phases: Phase[]; tasks: Task[] }
 
 /** One execution of an agent on a task. */
@@ -49,6 +50,8 @@ export type Run = {
   endedAt?: number
   /** The person stopped it: not a failure of the work. */
   aborted?: boolean
+  /** The API broke the turn (rate limit, overload): not the work failing. */
+  apiError?: boolean
   skills: string[]
 }
 

@@ -5,18 +5,18 @@ export const USAGE = [
   '/core-brain <pedido> — usa a empresa só neste pedido',
   '/core-brain segue — libera a próxima pausa',
   '/core-brain off — desliga',
-  'Opções no começo: --max (permite fable como último degrau), --direto (verifica sem pausa).',
+  'Opções no começo: --max (permite fable como último degrau), --direto (verifica sem pausa), --manual (a empresa não despacha sozinha).',
 ].join('\n')
 
-/** `--max` and `--direto` are options only at the start: later they are part of the request. */
+/** `--max`, `--direto` and `--manual` are options only at the start: later they are part of the request. */
 export const parseCommand = (args: string) => {
   let rest = args.trim()
-  const flags = { max: false, direct: false }
+  const flags = { max: false, direct: false, manual: false }
   const takeFlags = () => {
     for (;;) {
-      const found = /^--(max|direto)(\s+|$)/.exec(rest)
+      const found = /^--(max|direto|manual)(\s+|$)/.exec(rest)
       if (!found) return
-      flags[found[1] === 'max' ? 'max' : 'direct'] = true
+      flags[found[1] === 'direto' ? 'direct' : (found[1] as 'max' | 'manual')] = true
       rest = rest.slice(found[0].length)
     }
   }

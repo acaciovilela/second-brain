@@ -10,8 +10,9 @@ import { header } from './draw/header'
 import { layout } from './draw/layout'
 import { side } from './draw/side'
 import type { Drawing } from './draw/svg'
-import { advance, allowed, isRelease, phaseKey } from './gates'
-import { EMPTY_PLAN, OLD_PLAN_FILE, PLAN_FILE, currentPhase, failuresOf, isRefused, isVerifier, keyOf, noteKey, parse, readPlan, statusOf } from './plan'
+import { brief, checkKey, held, jobs } from './dispatch'
+import { SECTORS, advance, allowed, isRelease, phaseKey } from './gates'
+import { EMPTY_PLAN, OLD_PLAN_FILE, PLAN_FILE, agentsOf, currentPhase, failuresOf, isRefused, isVerifier, keyOf, noteKey, parse, readPlan, statusOf } from './plan'
 import { merge, metrics } from './records'
 import { agentSpec, coordination } from './roles'
 
@@ -35,6 +36,16 @@ const PERSON = ['composer', 'sdk', 'bridge']
 /** The phase of the last refused delegation: what the next "segue" is about. */
 let blocked: string | undefined
 
+/** Agents the company started itself: only their ends are reported to the coordinator. */
+const pumped = new Set<string>()
+/** Jobs the company tried and the hook refused, by task and attempts so far: not tried again until something changes. */
+const stuck = new Set<string>()
+let pumping = false
+let again = false
+/** The description of the agent the company is starting now: the spawn hook marks the run as its own. */
+let starting: string | undefined
+let announced = ''
+
 const DOCK = { id: PANE, title: 'Segundo cérebro', columns: 120 } as const
 const EMPTY = `Sem tarefas neste projeto. Use /core-brain <pedido> ou peça "registre o plano no segundo cérebro" (grava ${PLAN_FILE}).`
 
@@ -55,7 +66,7 @@ const save = async ($: EngineInterface) => {
       release: await read($, release),
     })
     const names = new Set(tasks.map(noteKey))
-    await $.store.set(key, { ...merged, notes: Object.fromEntries(Object.entries(merged.notes).filter(([name]) => names.has(name))) })
+    await $.store.set(key, { ...merged, notes: Object.fromEntries(Object.entries(merged.notes).filter(([name]) => names.has(name.split('|')[0]!))) })
   } catch {
     await $.ui.log('second-brain: o histórico do projeto não foi salvo')
   }
@@ -139,19 +150,91 @@ const phaseNow = async ($: EngineInterface) => {
   return open.find(phase => phaseKey(phase) === blocked) ?? open[0] ?? currentPhase(now, list) ?? now.phases.at(-1)
 }
 
+/** What the coordinator reads at a pause: where each task of the phase stands. */
+const standing = async ($: EngineInterface) => {
+  const { tasks, phases } = await read($, plan)
+  const list = await read($, agents)
+  const label = { pending: 'na fila', running: 'em obra', review: 'em conferência', rework: 'em retrabalho', failed: 'falhou', done: 'entregue e conferida' }
+  const phase = currentPhase({ project: '', phases, tasks }, list) ?? phases.at(-1)
+
+  return tasks.filter(t => t.phase === phase?.n).map(t => `T${t.n} ${t.name}: ${label[statusOf(t, list, tasks)]}`).join('; ')
+}
+
+/** Says why nobody is working, once, to the coordinator: a pause for the person, or work that is stuck. */
+const settle = async ($: EngineInterface) => {
+  const { direct } = await read($, mode)
+  const now = await read($, plan)
+  const list = await read($, agents)
+  const released = await read($, release)
+  if (list.some(a => a.status === 'running')) return
+  const ready = jobs(now, list, released, direct)
+  const waiting = held(now, list, released, direct)
+  const delivered = now.tasks.length > 0 && now.tasks.every(t => statusOf(t, list, now.tasks) === 'done')
+  let text: string
+  if (ready.length) text = `Travaram: ${ready.map(j => `T${j.task.n} (${ROLES[j.role].title})`).join(', ')}. Avise o usuário e diga o que impede.`
+  else if (waiting.length) {
+    const first = waiting[0]!
+    text = `O setor ${SECTORS[ROLES[first.role].sector]} da fase ${first.task.phase} está aguardando a liberação. Resuma o que foi feito e espere o usuário responder "segue". Situação: ${await standing($)}.`
+  } else if (delivered) text = `Todas as tarefas do plano estão entregues e conferidas. Resuma o resultado ao usuário. Situação: ${await standing($)}.`
+  else return
+  const key = `${text}|${list.filter(a => a.status === 'done').length}`
+  if (key === announced) return
+  announced = key
+  await send($, `[empresa] ${text}`)
+}
+
+/**
+ * The company works the plan on its own: whatever is ready and allowed starts now, all at once,
+ * and what is built goes to the tester and the reviewer. The coordinator no longer deals tasks.
+ */
+const pump = async ($: EngineInterface) => {
+  if (pumping) {
+    again = true
+
+    return
+  }
+  pumping = true
+  try {
+    do {
+      again = false
+      const { active, direct, manual } = await read($, mode)
+      if (active === 'off' || manual) break
+      const now = await load($)
+      const list = await read($, agents)
+      const memory = await read($, notes)
+      for (const job of jobs(now, list, await read($, release), direct)) {
+        const mark = `${keyOf(job.task)}:${job.role}:${agentsOf(job.task, list).length}`
+        if (stuck.has(mark)) continue
+        starting = `T${job.task.n} ${job.task.hint || job.task.name}`.slice(0, 60)
+        const started = await $.agent.spawn({ subagentType: `second-brain:${job.role}`, description: starting, prompt: brief(job, now, memory) } as never)
+        starting = undefined
+        if ('deny' in started && started.deny) {
+          stuck.add(mark)
+          await record($, 'fail', `T${job.task.n} ${ROLES[job.role].title}: ${started.deny}`.slice(0, 110))
+        }
+      }
+    } while (again)
+  } catch {
+    await $.ui.log('second-brain: o despacho das tarefas falhou')
+  } finally {
+    pumping = false
+  }
+}
+
 const releaseNext = async ($: EngineInterface) => {
   const phase = await phaseNow($)
   if (!phase) return 'Não há plano para liberar.'
   if (((await read($, release))[phaseKey(phase)] ?? 0) >= 3) return `Fase ${phase.n} (${phase.name}) já está toda liberada; nada a liberar.`
   await update($, release, now => advance(now, phase))
   await record($, 'info', `Fase ${phase.n}: pausa liberada`)
+  await pump($)
 
   return `Fase ${phase.n} (${phase.name}): próxima pausa liberada.`
 }
 
 const report = async ($: EngineInterface) => {
-  const { active, max, direct } = await read($, mode)
-  const state = active === 'off' ? 'desligada' : `ligada (${active === 'once' ? 'só este pedido' : 'sessão'}${max ? ', --max' : ''}${direct ? ', --direto' : ''})`
+  const { active, max, direct, manual } = await read($, mode)
+  const state = active === 'off' ? 'desligada' : `ligada (${active === 'once' ? 'só este pedido' : 'sessão'}${max ? ', --max' : ''}${direct ? ', --direto' : ''}${manual ? ', --manual' : ''})`
   const phase = await phaseNow($)
   const at = phase ? ` · fase ${phase.n} (${phase.name}), liberação ${(await read($, release))[phaseKey(phase)] ?? 0}` : ''
 
@@ -174,6 +257,9 @@ const delegate = async ($: EngineInterface, role: Role, description: string, res
   const list = await read($, agents)
   const task = resumed === undefined ? parse(description, now.tasks) : now.tasks.find(t => keyOf(t) === list.find(a => a.id === resumed)?.key) ?? parse(description, now.tasks)
   const phase = now.phases.find(p => p.n === task?.phase) ?? currentPhase(now, list) ?? now.phases.at(-1) ?? { n: 1, name: 'sem plano' }
+  if (resumed === undefined && task && list.some(a => a.key === keyOf(task) && a.role === role && a.status === 'running')) {
+    return { deny: `T${task.n} já está em execução (${ROLES[role].title}). A empresa despacha as tarefas do plano sozinha; não repita.` }
+  }
   const { max, direct } = await read($, mode)
   const gate = allowed(role, phase, await read($, release), direct)
   if (!gate.ok && !now.phases.length) {
@@ -189,7 +275,7 @@ const delegate = async ($: EngineInterface, role: Role, description: string, res
   const choice = modelFor({
     role,
     level: task?.level ?? 'normal',
-    failures: task ? failuresOf(task, list, now.tasks) : 0,
+    failures: !task ? 0 : isVerifier(role) ? agentsOf(task, list).filter(a => a.role === role && a.status === 'failed' && !a.aborted && !a.apiError).length : failuresOf(task, list, now.tasks),
     max,
     fableRefused: list.some(isRefused),
   })
@@ -199,12 +285,15 @@ const delegate = async ($: EngineInterface, role: Role, description: string, res
   return { model: choice.model, reason: choice.reason, skills }
 }
 
+/** The agent type of a spawn, whether it came as the event or as the tool call that makes it. */
+const typeOf = (e: { subagentType?: string }) => e.subagentType ?? (e as { subagent_type?: string }).subagent_type
+
 const roleOf = (type: string | undefined): Role | undefined => {
   const name = type?.replace(/^second-brain:/, '') ?? ''
 
   return name !== type && Object.hasOwn(ROLES, name) ? (name as Role) : undefined
 }
-const MARK = { running: '●', done: '✓', failed: '✗', rework: '↻' }
+const MARK = { running: '●', review: '◐', done: '✓', failed: '✗', rework: '↻' }
 
 /** Adopts agents the spawn hook never saw (started before the mod loaded). */
 const adopt = async ($: EngineInterface) => {
@@ -259,8 +348,8 @@ export const register: Register = on => {
       return { text: 'Empresa desligada. O plano e o painel ficam.' }
     }
     await hire($)
-    const { max, direct } = command
-    await update($, mode, () => ({ active: command.kind === 'init' ? 'session' as const : 'once' as const, max, direct }))
+    const { max, direct, manual } = command
+    await update($, mode, () => ({ active: command.kind === 'init' ? 'session' as const : 'once' as const, max, direct, manual }))
     if (command.kind === 'init') return { text: 'Empresa ligada nesta sessão.' }
     void send($, command.request)
 
@@ -283,7 +372,7 @@ export const register: Register = on => {
   })
 
   on('agent.spawn', async ($, e, next) => {
-    const company = roleOf(e.subagentType)
+    const company = roleOf(typeOf(e))
     const chosen = company && (await read($, mode)).active !== 'off' ? await delegate($, company, e.description, e.resume?.agentId) : undefined
     if (chosen && 'deny' in chosen) return chosen
     // A resumed agent can only be refused: it keeps its model and prompt.
@@ -302,13 +391,14 @@ export const register: Register = on => {
       const role = company ?? task.role
       const agent: Run = { id, task: task.n, key: keyOf(task), phase: task.phase, ...(role ? { role } : {}), model, reason: chosen?.reason ?? '', status: 'running', activity: 'iniciando', calls: 0, tokens: 0, seconds: 0, startedAt: Date.now(), skills: task.skills }
       await update($, agents, list => [...list.filter(a => a.id !== id), agent])
+      if (starting === e.description) pumped.add(id)
       await record($, 'start', `T${task.n} ${role ? ROLES[role].title : 'agente'} começou (${model})`)
     }
 
     return started
   }).catch(async ($, e, next) => {
     // A failure must not open a pause: with the company on, its own agents are refused.
-    if (next.called || !roleOf(e.subagentType) || (await read($, mode)).active === 'off') return next(e)
+    if (next.called || !roleOf(typeOf(e)) || (await read($, mode)).active === 'off') return next(e)
 
     return { deny: 'A empresa não conseguiu conferir a pausa e o modelo. Avise o usuário antes de tentar de novo.' }
   })
@@ -346,16 +436,21 @@ export const register: Register = on => {
       const note = refused ? 'a conta recusou fable; a próxima tentativa usa opus' : e.reason
       if (refused) await $.ui.toast(`Segundo cérebro: ${note}.`)
       await update($, agents, list =>
-        list.map(a => (a.id === id ? { ...a, ...verdict, status, aborted: stopped, activity: note, endedAt: Date.now(), tokens: a.tokens + spent, seconds: a.seconds + Math.round(e.durationMs / 1000) } : a)),
+        list.map(a => (a.id === id ? { ...a, ...verdict, status, aborted: stopped, apiError: e.reason === 'error', activity: note, endedAt: Date.now(), tokens: a.tokens + spent, seconds: a.seconds + Math.round(e.durationMs / 1000) } : a)),
       )
-      if (status === 'done' && !isVerifier(mine.role)) {
-        const task = (await read($, plan)).tasks.find(t => keyOf(t) === mine.key)
-        if (task) {
-          await update($, notes, now => ({ ...now, [noteKey(task)]: e.answer.slice(0, 900) }))
-        }
+      const task = (await read($, plan)).tasks.find(t => keyOf(t) === mine.key)
+      if (status === 'done' && task) {
+        if (!isVerifier(mine.role)) await update($, notes, now => ({ ...now, [noteKey(task)]: e.answer.slice(0, 900) }))
+        // What a checker found is for the developer who redoes the task.
+        else if (mine.role && mine.reason && !isVerifier(task.role)) await update($, notes, now => ({ ...now, [checkKey(task, mine.role!)]: e.answer.slice(0, 900) }))
       }
       const outcome = 'verdict' in verdict ? verdict.verdict : status === 'done' ? 'entregue' : 'falhou'
       await record($, status === 'done' ? 'done' : 'fail', `T${mine.task} ${mine.role ? ROLES[mine.role].title : 'agente'}: ${refused ? note : outcome}`)
+    }
+
+    if (id !== undefined && (await read($, mode)).active !== 'off') {
+      await pump($)
+      if (pumped.has(id)) await settle($).catch(() => undefined)
     }
 
     // A one-request company leaves when its plan is delivered and nobody is still working.

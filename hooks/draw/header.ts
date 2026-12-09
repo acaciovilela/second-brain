@@ -1,7 +1,7 @@
 import type { Mode, Plan, Release, Run, Sector } from '../../types'
 import { ROLES } from '../company'
 import { allowed } from '../gates'
-import { statusOf } from '../plan'
+import { isVerifier, statusOf } from '../plan'
 import type { metrics } from '../records'
 import { BOLD, INK, LILAC, MID, MODEL_COLOR, MUTED, NEON, box, clip, dot, fits, sheet, t, wire } from './svg'
 import type { Size } from './svg'
@@ -50,16 +50,23 @@ export const header = (plan: Plan, m: Metrics, runs: Run[], release: Release, mo
   const width = (W - 32 - 4 * gap) / 5
   let waiting = false
   SECTORS.forEach(([sector, name], i) => {
-    const mine = plan.tasks.filter(task => task.phase === m.phase && task.role && ROLES[task.role].sector === sector)
+    const inPhase = plan.tasks.filter(task => task.phase === m.phase && task.role)
+    const mine = inPhase.filter(task => ROLES[task.role!].sector === sector)
     const states = mine.map(task => statusOf(task, runs, plan.tasks))
-    const done = states.filter(state => state === 'done').length
+    // Construction counts what is built; verification counts what the tester and the reviewer approved.
+    const checked = sector === 'verificacao' ? inPhase.filter(task => !isVerifier(task.role)).map(task => statusOf(task, runs, plan.tasks)) : []
+    const done = sector === 'construcao' ? states.filter(x => x === 'done' || x === 'review').length : states.filter(x => x === 'done').length
     // The plan sector has no task of its own: the plan existing is its delivery.
     const planned = sector === 'plano' && !mine.length && plan.tasks.length > 0
-    const state = states.some(x => x === 'running' || x === 'rework') ? 'running' : planned || (mine.length && done === mine.length) ? 'done' : 'pending'
+    const verifying = sector === 'verificacao' && checked.length > 0 && checked.some(x => x === 'review' || x === 'done')
+    const state =
+      states.some(x => x === 'running' || x === 'rework') || (sector === 'verificacao' && checked.some(x => x === 'review')) ? 'running'
+      : planned || (mine.length && done === mine.length && sector !== 'verificacao') || (verifying && checked.every(x => x === 'done') && states.every(x => x === 'done')) ? 'done'
+      : 'pending'
     const locked =
-      !waiting && mode.active !== 'off' && phase !== undefined && state === 'pending' && mine.some(task => !allowed(task.role!, phase, release, mode.direct).ok)
+      !waiting && mode.active !== 'off' && phase !== undefined && state === 'pending' && (mine.length ? mine.map(task => task.role!) : checked.some(x => x === 'review') ? (['testador'] as const) : []).some(role => !allowed(role, phase, release, mode.direct).ok)
     waiting ||= locked
-    const detail = locked ? 'aguardando você' : planned ? 'plano pronto' : mine.length ? `${done}/${mine.length} tarefas` : 'sem tarefas'
+    const detail = locked ? 'aguardando você' : planned ? 'plano pronto' : verifying ? `${checked.filter(x => x === 'done').length}/${checked.length} conferidas` : mine.length ? `${done}/${mine.length} tarefas` : 'sem tarefas'
     const x = 16 + i * (width + gap)
     if (i) s += wire(`M${x - gap} 92H${x}`, state)
     s += box(x, 72, width, 40, locked ? LILAC : NEON[state], state === 'running')

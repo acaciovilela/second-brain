@@ -71,8 +71,8 @@ export const side = (plan: Plan, runs: Run[], activity: Entry[], notes: Record<s
   const sector = current ? ROLES[current].sector : undefined
   const inSector = tasks.filter(task => task.role && ROLES[task.role].sector === sector)
   if (sector) {
-    section(`Setor: ${SECTOR[sector]}`, `${inSector.filter(x => status(x.n) === 'done').length} de ${inSector.length}`, NEON.done, inSector, task => {
-      item(NEON[status(task.n)], `T${task.n} ${task.name}`, task.commit?.slice(0, 7) ?? (status(task.n) === 'rework' ? 'retrabalho' : ''))
+    section(`Setor: ${SECTOR[sector]}`, `${inSector.filter(x => status(x.n) === 'done' || status(x.n) === 'review').length} de ${inSector.length}`, NEON.done, inSector, task => {
+      item(NEON[status(task.n)], `T${task.n} ${task.name}`, task.commit?.slice(0, 7) ?? (status(task.n) === 'rework' ? 'retrabalho' : status(task.n) === 'review' ? 'em conferência' : ''))
     }, 3)
   }
   const next = open.filter(task => status(task.n) === 'pending' && !inSector.includes(task))

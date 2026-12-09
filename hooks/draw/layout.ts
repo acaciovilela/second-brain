@@ -17,7 +17,7 @@ export const layout = (columns: number, rows: number) => {
     const main = width - sideWidth - 2 * CELL.width
     // One row of gap under the header, one between company and graph.
     const useful = height - HEADER - 2 * CELL.height
-    const floorHeight = Math.floor(useful * 0.64)
+    const floorHeight = Math.floor(useful * 0.54)
 
     return {
       kind: 'full' as const,

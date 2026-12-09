@@ -1,6 +1,6 @@
 import type { Plan, Role, Run, Task } from '../../types'
 import { ROLES } from '../company'
-import { currentPhase, keyOf, statusOf } from '../plan'
+import { agentsOf, currentPhase, isVerifier, keyOf, statusOf } from '../plan'
 import { BOLD, ICON, INK, MID, MUTED, NEON, SEMI, VIOLET, anim, box, clip, dot, droid, fits, modelColor, sheet, t, wire, worker, zone } from './svg'
 import type { Size, State } from './svg'
 
@@ -22,12 +22,14 @@ export const floor = (plan: Plan, runs: Run[], size: Size, onlyActive = false) =
     const owned = tasks.filter(task => task.role === role)
     const queued = owned.filter(task => status(task) === 'pending')
     const task = run ? taskOf(run) : queued[0] ?? owned.at(-1)
-    const others = mine.filter(r => r.status === 'running').length || mine.length
+    const working = mine.filter(r => r.status === 'running').length
+    const others = working || mine.length
     const state: State = run?.status === 'running' ? 'running' : run?.verdict === 'reprovado' || run?.status === 'failed' ? 'failed' : run || (owned.length && owned.every(x => status(x) === 'done')) ? 'done' : 'pending'
     const waits = task?.deps.filter(d => plan.tasks.some(x => x.n === d && status(x) !== 'done')) ?? []
     const doing =
-      state === 'running' ? 'trabalhando'
+      state === 'running' ? (working > 1 ? `${working} tarefas em paralelo` : 'trabalhando')
       : run?.verdict === 'reprovado' ? 'reprovou'
+      : run?.verdict === 'aprovado' ? 'aprovou'
       : state === 'failed' ? 'falhou'
       : state === 'done' ? 'entregou'
       : !owned.length ? 'sem tarefa'
@@ -90,6 +92,17 @@ export const floor = (plan: Plan, runs: Run[], size: Size, onlyActive = false) =
         const key = `${STAFF.indexOf(source.role)}-${STAFF.indexOf(task.role)}`
         if (status(task) === 'running') handoffs.set(key, 'running')
         else if (status(task) === 'done' && !handoffs.has(key)) handoffs.set(key, 'done')
+      }
+    }
+    // Checks the plan does not list: a built task goes from its builder to the tester and the reviewer, and back when rejected.
+    for (const task of tasks) {
+      if (!task.role || isVerifier(task.role)) continue
+      for (const run of agentsOf(task, runs).filter(r => isVerifier(r.role))) {
+        const a = STAFF.indexOf(task.role)
+        const b = STAFF.indexOf(run.role!)
+        const lit = run.status === 'running' ? 'running' : 'done'
+        if (run.status === 'running' || run.status === 'done') handoffs.set(`${a}-${b}`, handoffs.get(`${a}-${b}`) === 'running' ? 'running' : lit)
+        if (run.verdict === 'reprovado' && status(task) === 'running') handoffs.set(`${b}-${a}`, 'running')
       }
     }
     for (let i = 0; i < STAFF.length - 1; i++) if (!handoffs.has(`${i}-${i + 1}`)) s += link(i, i + 1, 'pending')

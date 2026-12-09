@@ -2,9 +2,10 @@ import type { Role, Run } from '../../types'
 
 export type Size = { width: number; height: number }
 export type Drawing = Size & { source: string }
-export type State = 'pending' | 'running' | 'done' | 'failed' | 'rework'
+/** `review`: built, with the tester and the reviewer reading it. */
+export type State = 'pending' | 'running' | 'review' | 'done' | 'failed' | 'rework'
 
-export const NEON: Record<State, string> = { pending: '#4b5a7a', running: '#ffcf33', done: '#2dfcae', failed: '#ff3d6e', rework: '#ff3d6e' }
+export const NEON: Record<State, string> = { pending: '#4b5a7a', running: '#ffcf33', review: '#22f0ff', done: '#2dfcae', failed: '#ff3d6e', rework: '#ff3d6e' }
 export const MODEL_COLOR = { haiku: '#22f0ff', sonnet: '#5b8cff', opus: '#d15bff', fable: '#ff4fd8' }
 export const INK = '#eaf0ff'
 export const SOFT = '#c3ceea'

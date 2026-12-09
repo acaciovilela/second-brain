@@ -41,7 +41,12 @@ export const coordination = (mode: Mode) =>
     ...(Object.keys(ROLES) as Role[]).map(role => `- second-brain:${role}: ${BRIEFS[role].does}`),
     'Triagem: cada agente começa do zero e custa. Responda perguntas e faça ajustes pequenos você mesmo; delegue trabalho de várias etapas, leitura ampla ou o que um agente barato faz bem. Não escolha modelo: o mod escolhe.',
     `Trabalho novo começa pelo planejador, que grava ${PLAN_FILE}. A descrição de cada agente começa por "T<n>" (o número da tarefa) e inclui o hint.`,
-    'Rode em paralelo as tarefas sem dependência entre si. Skills que precisam conversar com o usuário ficam com você.',
+    ...(mode.manual
+      ? ['Rode em paralelo as tarefas sem dependência entre si. Skills que precisam conversar com o usuário ficam com você.']
+      : [
+          'Depois que o planejador grava o plano, a empresa trabalha sozinha: o mod dispara ao mesmo tempo todas as tarefas livres, entrega cada tarefa pronta ao testador e ao revisor, e devolve ao desenvolvedor o que for reprovado. Não despache tarefas do plano (o mod recusa as repetidas).',
+          'Seu papel: mandar planejar, atender pedidos pequenos e, em cada pausa, resumir ao usuário. Avisos que começam com "[empresa]" vêm do mod: resuma-os ao usuário e espere o "segue". Skills que precisam conversar com o usuário ficam com você.',
+        ]),
     mode.direct
       ? 'Pausas: depois de planejar, depois de verificar e depois de entregar cada fase.'
       : 'Pausas: depois de planejar, depois de construir, depois de verificar e depois de entregar cada fase.',

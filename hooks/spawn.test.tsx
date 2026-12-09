@@ -50,7 +50,7 @@ test('off, a company agent passes untouched', async ($, on) => {
 
 test('on, a sector waits for its release, then runs on the chosen model with the task skills', async ($, on) => {
   const { spawned } = session(on)
-  await $.command.run(command('init'))
+  await $.command.run(command('init --manual'))
 
   expect((await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))).deny).toContain('Construção')
   expect((await $.agent.spawn(spawn('desenvolvedor', 'T1 api', { resume: { agentId: 'z' } }))).deny).toContain('Construção')
@@ -67,7 +67,7 @@ test('on, a sector waits for its release, then runs on the chosen model with the
 
 test('a rejection climbs one model, and failing at the ceiling stops', async ($, on) => {
   const { spawned } = session(on)
-  await $.command.run(command('init'))
+  await $.command.run(command('init --manual'))
   await $.command.run(command('segue'))
   await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
   await $.turn.complete(finish('a1', 'feito'))
@@ -77,17 +77,17 @@ test('a rejection climbs one model, and failing at the ceiling stops', async ($,
 
   await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
   expect(spawned[2]?.model).toBe('opus')
-  await $.turn.complete(finish('a3', '', 'error'))
+  await $.turn.complete(finish('a3', '', 'refusal'))
   expect((await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))).deny).toContain('modelo mais alto')
 })
 
 test('a fable the account refuses is retried on opus', async ($, on) => {
   const { spawned } = session(on)
-  await $.command.run(command('init --max'))
+  await $.command.run(command('init --max --manual'))
   await $.command.run(command('segue'))
   for (const id of ['a1', 'a2']) {
     await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
-    await $.turn.complete(finish(id, '', 'error'))
+    await $.turn.complete(finish(id, '', 'refusal'))
   }
   await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
   expect(spawned[2]?.model).toBe('fable')
@@ -98,7 +98,7 @@ test('a fable the account refuses is retried on opus', async ($, on) => {
 
 test('an agent outside the plan is looked up only once', async ($, on) => {
   const { calls } = session(on)
-  await $.command.run(command('init'))
+  await $.command.run(command('init --manual'))
   await $.command.run(command('segue'))
   const before = calls.list
   for (let i = 0; i < 3; i++) await $.tool.call({ tool: 'Read', file_path: '/a', agentId: 'fora' } as never)
@@ -115,7 +115,7 @@ const TWO = JSON.stringify({
 
 test('work left in an earlier phase does not lock a later one', async ($, on) => {
   const { spawned } = session(on, TWO)
-  await $.command.run(command('init'))
+  await $.command.run(command('init --manual'))
   expect((await $.agent.spawn(spawn('desenvolvedor', 'T2 ui'))).deny).toContain('fase 2')
   await $.command.run(command('segue'))
   await $.agent.spawn(spawn('desenvolvedor', 'T2 ui'))
@@ -124,18 +124,30 @@ test('work left in an earlier phase does not lock a later one', async ($, on) =>
 
 test('once an unfinished phase is fully released, "segue" moves on to the next', async ($, on) => {
   session(on, TWO)
-  await $.command.run(command('init'))
+  await $.command.run(command('init --manual'))
   for (let i = 0; i < 3; i++) await $.command.run(command('segue'))
   expect((await $.command.run(command('segue'))).text).toContain('Fase 2')
 })
 
 test('an agent the person interrupts does not climb a model', async ($, on) => {
   const { spawned } = session(on)
-  await $.command.run(command('init'))
+  await $.command.run(command('init --manual'))
   await $.command.run(command('segue'))
   for (const id of ['a1', 'a2']) {
     await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
     await $.turn.complete(finish(id, '', 'aborted'))
+  }
+  await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
+  expect(spawned.map(s => s.model)).toEqual(['sonnet', 'sonnet', 'sonnet'])
+})
+
+test('an API error does not climb a model', async ($, on) => {
+  const { spawned } = session(on)
+  await $.command.run(command('init --manual'))
+  await $.command.run(command('segue'))
+  for (const id of ['a1', 'a2']) {
+    await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
+    await $.turn.complete(finish(id, '', 'error'))
   }
   await $.agent.spawn(spawn('desenvolvedor', 'T1 api'))
   expect(spawned.map(s => s.model)).toEqual(['sonnet', 'sonnet', 'sonnet'])

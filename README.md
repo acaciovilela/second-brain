@@ -11,7 +11,8 @@ Você pede, a empresa planeja, desenha, constrói, verifica e entrega, parando e
 ## ✨ O que ele faz
 
 - **Equipe fixa** de 8 cargos, cada um com seu papel.
-- **Modelo certo por tarefa:** haiku e sonnet primeiro, opus quando precisa. Sobe um degrau só após falha ou reprovação.
+- **Modelo certo por tarefa:** haiku e sonnet primeiro, opus quando precisa. Sobe um degrau só após recusa do modelo ou reprovação; erro de API (limite, sobrecarga) ou interrupção sua não sobem.
+- **A empresa trabalha sozinha:** depois do `segue`, o mod dispara de uma vez todas as tarefas livres do plano (até 8 agentes), entrega cada tarefa pronta ao testador e ao revisor e devolve ao desenvolvedor o que for reprovado. Uma tarefa só conta como entregue depois de aprovada pelos dois.
 - **Pausas por etapa:** nada avança sem o seu `segue`.
 - **Plano vivo** no próprio projeto, em fases.
 - **Memória por projeto:** execuções, notas e liberações voltam na sessão seguinte.
@@ -65,6 +66,7 @@ Use `/brain` para abrir o painel em tela cheia.
 |---|---|
 | `--max` | Permite fable como último degrau, se a conta suportar |
 | `--direto` | Verifica sem pausar depois de construir |
+| `--manual` | A empresa não despacha sozinha; o modelo principal delega, um agente por vez |
 
 As opções vêm no começo do pedido ou depois de `init`:
 

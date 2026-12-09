@@ -39,6 +39,40 @@ test('a rejection sends the reviewed task back to rework until it is built again
   expect(statusOf(api, [rejected, fixed], PLAN.tasks)).toBe('done')
 })
 
+const MADE = readPlan(JSON.stringify({ tasks: [{ n: 1, name: 'API', role: 'desenvolvedor' }] }))!
+const [made] = MADE.tasks as [Task]
+const company = (role: Role, status: Run['status'], startedAt: number, verdict?: Verdict): Run => ({ ...run(made, role, status, startedAt, verdict), reason: 'x' })
+
+test('company work is delivered only after the tester and the reviewer approve it', async () => {
+  const built = company('desenvolvedor', 'done', 1)
+  expect(statusOf(made, [built], MADE.tasks)).toBe('review')
+  expect(statusOf(made, [built, company('testador', 'running', 2)], MADE.tasks)).toBe('review')
+  const tested = company('testador', 'done', 2, 'aprovado')
+  expect(statusOf(made, [built, tested], MADE.tasks)).toBe('review')
+  expect(statusOf(made, [built, tested, company('revisor', 'done', 3, 'aprovado')], MADE.tasks)).toBe('done')
+  expect(statusOf(made, [built, tested, company('revisor', 'done', 3, 'reprovado')], MADE.tasks)).toBe('rework')
+})
+
+test('an approval of an earlier build does not count for the rebuilt one', async () => {
+  const old = [company('desenvolvedor', 'done', 1), company('testador', 'done', 2, 'aprovado'), company('revisor', 'done', 3, 'aprovado')]
+  expect(statusOf(made, [...old, company('desenvolvedor', 'done', 4)], MADE.tasks)).toBe('review')
+})
+
 test('the current phase is the first one with work left', async () => {
   expect(currentPhase(PLAN, [])?.n).toBe(2)
+})
+
+test('the phase being worked on is the current one, even with earlier tasks left open', async () => {
+  const plan = readPlan(
+    JSON.stringify({
+      phases: [{ n: 0, name: 'Base' }, { n: 1, name: 'Obra' }],
+      tasks: [
+        { n: 1, name: 'Linha de base', phase: 0, role: 'testador' },
+        { n: 2, name: 'API', phase: 1, role: 'desenvolvedor' },
+      ],
+    }),
+  )!
+  const [base, work] = plan.tasks as [Task, Task]
+  expect(currentPhase(plan, [run(work, 'desenvolvedor', 'running', 1)])?.n).toBe(1)
+  expect(currentPhase(plan, [run(work, 'desenvolvedor', 'done', 1)])?.n).toBe(base.phase)
 })
